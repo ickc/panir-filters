@@ -270,7 +270,7 @@ end
 function read_options(meta, writer)
     config = get(meta, "amsthm", nothing)
     # (an empty `amsthm:` is text, not a map: it defines nothing)
-    opt = config isa MetaMap ? config.content : Dict{String, MetaValue}()
+    opt = config isa MetaMap ? config.content : OrderedDict{String, MetaValue}()
 
     ntt = get(opt, "name_to_text", nothing)
     name_to_text = ntt isa MetaMap ? Dict{String, String}(meta_key(k) => stringify(v) for (k, v) in ntt.content) : Dict{String, String}()

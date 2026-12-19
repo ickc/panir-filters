@@ -15,7 +15,7 @@ jobs:
     env:
       # pantable's ports read their block headers and run after the include
       # step: pandoc's release binary, and panclude.lua at a pinned commit
-      PANDOC_VERSION: "3.14"
+      PANDOC_VERSION: "3.15"
       PANCLUDE_COMMIT: aa6a0d53bbdf1209092733b59efb5220d6e46ff6
     defaults:
       run:
