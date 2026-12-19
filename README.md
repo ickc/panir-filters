@@ -69,7 +69,7 @@ One folder per filter:
   Python, TypeScript and Julia ports in process, as a host does, with
   them in `ctx.conversion.options`, the Rust ports without), and
   `expected.jsonl`, what the
-  original made of each under pandoc 3.14, one line per document and
+  original made of each under pandoc 3.15, one line per document and
   format (`{"name", "format", "input", "output"}`, `"env"` and
   `"options"` if any, or
   `"error": true` where the original fails, and `"needs": "pandoc"` from
@@ -136,7 +136,7 @@ when their JSON is ("the same AST"), `pandoc-api-version` aside; an
 original's output is taken as pandoc reads it (`pandoc -f json -t json`
 for a Python one), as pandoc reads what a filter writes.
 
-Against the originals, which needs pandoc 3.14 (`$PANDOC`) and, for the
+Against the originals, which needs pandoc 3.15 (`$PANDOC`) and, for the
 Python originals, a Python with `oracle-requirements.txt`
 (`$ORACLE_PYTHON`):
 

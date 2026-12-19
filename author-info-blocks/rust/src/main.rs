@@ -10,14 +10,12 @@
 //! A port of pandoc/lua-filters' author-info-blocks (Copyright © 2017–2021
 //! Albert Krewinkel; ISC; the repository's MIT licence, see ../LICENSE).
 
-use std::collections::BTreeMap;
-
 use panir::{
-    Attr, Block, Ctx, Filter, Inline, Link, MetaValue, Pandoc, Target, Text, into_items, items,
+    Attr, Block, Ctx, Filter, Inline, Link, MetaValue, Pandoc, Target, into_items, items,
     stringify, truthy,
 };
 
-type Map = BTreeMap<Text, MetaValue>;
+type Map = panir::MetaFields<MetaValue>;
 
 #[derive(Clone, Copy)]
 enum Mark {

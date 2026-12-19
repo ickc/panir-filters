@@ -15,10 +15,10 @@
 
 use std::collections::BTreeMap;
 
-use panir::{Ctx, Filter, Inline, Meta, MetaValue, Text, into_items, stringify, truthy};
+use panir::{Ctx, Filter, Inline, Meta, MetaValue, into_items, stringify, truthy};
 
 /// A named object, as the original's Lua table.
-type Named = BTreeMap<Text, MetaValue>;
+type Named = panir::MetaFields<MetaValue>;
 
 /// Lua's %s (and its `tonumber`'s).
 const LUA_SPACE: &[char] = &[' ', '\t', '\n', '\x0b', '\x0c', '\r'];

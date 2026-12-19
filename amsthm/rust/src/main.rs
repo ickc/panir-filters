@@ -513,7 +513,10 @@ fn read_styles(value: Option<&MetaValue>) -> (BTreeMap<String, Style>, Vec<Strin
         return (styles, vec![]);
     };
     let mut kept = vec![];
-    for (name, spec) in map {
+    // by name, as the original sorts them (a map keeps its document's order)
+    let mut entries: Vec<_> = map.iter().collect();
+    entries.sort_by(|a, b| a.0.cmp(b.0));
+    for (name, spec) in entries {
         let name = name.as_str();
         if OPTION_KEYS.contains(&name) {
             warn(format!(
@@ -645,9 +648,11 @@ fn read_options(meta: &Meta, writer: &Writer) -> Result<Options, String> {
     for style in order {
         for entry in items(opt.get(style)) {
             if let MetaValue::MetaMap(map) = entry {
-                // a name, and the names sharing its counter (YAML's keys come
-                // sorted, and so are a BTreeMap's)
-                for (key, value) in map {
+                // a name, and the names sharing its counter, by name, as the
+                // original sorts them (a map keeps its document's order)
+                let mut entries: Vec<_> = map.iter().collect();
+                entries.sort_by(|a, b| a.0.cmp(b.0));
+                for (key, value) in entries {
                     let key = meta_key(key);
                     let owner = Theorem::new(style, &key, &text_of(&key), parent_of(&key), None);
                     // a name under it shares its counter; an unnumbered one

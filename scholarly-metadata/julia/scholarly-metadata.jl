@@ -17,7 +17,7 @@
 using Panir
 
 # A named object, as the original's Lua table (a reference, as a Lua table).
-const Named = Dict{String, MetaValue}
+const Named = OrderedDict{String, MetaValue}
 
 const LUA_SPACE = (' ', '\t', '\n', '\v', '\f', '\r')  # Lua's %s (and its tonumber's)
 
