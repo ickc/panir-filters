@@ -1708,11 +1708,9 @@ mod tests {
             let Some(options) = case.get("options") else {
                 continue;
             };
-            let conversion = Conversion {
-                format: case["format"].as_str().map(String::from),
-                options: Some(options.clone()),
-                ..Conversion::default()
-            };
+            let mut conversion = Conversion::default();
+            conversion.format = case["format"].as_str().map(String::from);
+            conversion.options = Some(options.clone());
             let mut doc = panir::from_str(&case["input"].to_string()).unwrap();
             let ran = amsthm(&mut doc, &conversion);
             let same = match (ran, case.get("output")) {
