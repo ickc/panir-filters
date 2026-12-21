@@ -1377,7 +1377,7 @@ nothing of panir's metadata; its widths count code points as Python's
 | 45 | a table from a grid of cells: panir has `Table`'s constructors only; a filter making one from rows with spans and row blocks writes the grid (covered cells, anchors) and the split into head, bodies and foot | all | 2: pantable (each port about 40 lines), list-table | open |
 | 46 | pandoc's attribute syntax (`{#id .class key=value}`) has no parser: a filter reads `[]{...}` with pandoc's reader and takes the span's attributes, a call into pandoc, and none where there is no reader | all | 1: pantable (attributes of cells, rows and row blocks) | open |
 | 47 | Python's `Meta`, the name a metadata function is annotated with, was `dict[str, MetaValue]` to a type checker: `meta["indent"] = True` ran and did not check | Python | 3: count-para, first-line-indent, scholarly-metadata (6 of the 11 errors of pyright's first real run) | closed, panir#20 |
-| 48 | no public name for the lists a function is given (`NodeList[Block, ...]`, `NodeList[Inline, ...]`): annotated `list[Block]`, `blocks.walk(f)` doesn't check | Python | 1: include-files | open |
+| 48 | no public name for the lists a function is given (`NodeList[Block, ...]`, `NodeList[Inline, ...]`): annotated `list[Block]`, `blocks.walk(f)` doesn't check | Python | 1: include-files | closed (panir#27) |
 | 49 | `to_data` and `Options.text` drop raw inlines: `\t` in a header, raw TeX to pandoc's markdown, arrives empty | all | 1: pantable (`csv-kwargs`' tab, Python) | open (low) |
 | 50 | an option under two spellings (`fancy-table`, `fancy_table`): `Options` takes keys as written, each port writes the fallback | all | 1: pantable | open (low) |
 | 51 | TypeScript: `Options`' readers as functions: `options[shape].call(options, key)` and a cast | TypeScript | 1: pantable | open (low) |
@@ -1565,6 +1565,9 @@ a constructor, and a name that is a plain `list` when running would make
 (as Lua's do) or they are for annotations only and say so. Low.
 
 How common: 1 of 25 seen; any typed Python filter that walks a list.
+
+**Done** (ickc/panir#27): `Blocks` and `Inlines`, for annotations only:
+calling one is an error (`blocks("text")` and `inlines("text")` make lists).
 
 ## The API of panir#21, used: pantable's header (2026-11-19)
 
