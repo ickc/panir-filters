@@ -11,7 +11,7 @@
 *	defaults	the document's metadata under `pantable` gives the ports' defaults, a header's keys replacing them; the original reads the block's header only (NOTES.md, Options)
 *	yaml-keys-both	a key in both spellings: the hyphenated one, as pandoc's metadata is a map, with no order for the original's "the later wins" (NOTES.md, Options)
 *	yaml-blocks-later	a header only starts the block (panir's `yaml_block`, pandoc's rule for a metadata block): YAML after the data, data before it, and a header opened by `-----` are data; the original's panflute reads YAML blocks anywhere (NOTES.md, Options)
-*	golden-testing_wrong_type	a header only starts the block: the YAML blocks inside the data are data (and the csv crate and DelimitedFiles skip its blank lines); the original reads them as options (NOTES.md, Options)
+*	golden-testing_wrong_type	a header only starts the block: the YAML blocks inside the data are data (and the csv crate skips its blank lines); the original reads them as options (NOTES.md, Options)
 *	md-fancy-dashes	a `---` line after the header is data: the fancy table keeps its rows; the original's panflute opens a YAML block there and deletes the emptied table (NOTES.md, bug 5)
 *	yaml-list	a header that is a YAML list is no metadata to pandoc: the whole block is data; the original reads a list of pairs as options (NOTES.md, Options)
 *	yaml-scalar	a header that is a word is no metadata to pandoc: the whole block is data; the original fails (`dict.update`) (NOTES.md, Options)
@@ -23,7 +23,6 @@
 python	example-include	the include key is not read (a warning), and the block, empty, is deleted; the original reads the key's file (NOTES.md, Includes)
 ts	example-include	the include key is not read (a warning), and the block, empty, is deleted; the original reads the key's file (NOTES.md, Includes); and csv-kwargs: Python's csv interface, out of scope (owner's decision): a warning, the CSV read as it is (the example sets a delimiter and skipinitialspace)
 rust	example-include	the include key is not read (a warning), and the block, empty, is deleted; the original reads the key's file (NOTES.md, Includes); and csv-kwargs: Python's csv interface, out of scope (owner's decision): a warning, the CSV read as it is (the example sets a delimiter and skipinitialspace)
-julia	example-include	the include key is not read (a warning), and the block, empty, is deleted; the original reads the key's file (NOTES.md, Includes); and csv-kwargs: Python's csv interface, out of scope (owner's decision): a warning, the CSV read as it is (the example sets a delimiter and skipinitialspace)
 *@host	outside	the include step in a host reads inside its roots only, the document's directory: the blocks naming a file through `..` and a symbolic link leaving the directory are left as they are (a warning), where the original reads the canaries; run.py test's panclude.lua reads them as the original does (NOTES.md, Includes)
 *	md-blocks	the original reads a table's texts as one document (its cells joined in divs): headings' identifiers are made unique across the cells (`a-heading-1`); the ports read each text on its own, in one read_many (NOTES.md)
 *	md-notes	the original reads a table's texts as one document: a note or a reference link defined in one cell resolves in another; the ports read each text on its own, in one read_many (NOTES.md)
@@ -42,22 +41,10 @@ rust	csv-kwargs-multichar	csv-kwargs: Python's csv interface, out of scope (owne
 rust	csv-kwargs-nonnumeric	csv-kwargs: Python's csv interface, out of scope (owner's decision): a warning, the CSV read as it is
 rust	csv-kwargs-unknown	csv-kwargs: Python's csv interface, out of scope (owner's decision): a warning, the CSV read as it is
 rust	csv-kwargs-tab	csv-kwargs: Python's csv interface, out of scope (owner's decision): a warning, the CSV read as it is
-julia	csv-kwargs	csv-kwargs: Python's csv interface, out of scope (owner's decision): a warning, the CSV read as it is
-julia	csv-kwargs-dialect	csv-kwargs: Python's csv interface, out of scope (owner's decision): a warning, the CSV read as it is
-julia	csv-kwargs-multichar	csv-kwargs: Python's csv interface, out of scope (owner's decision): a warning, the CSV read as it is
-julia	csv-kwargs-nonnumeric	csv-kwargs: Python's csv interface, out of scope (owner's decision): a warning, the CSV read as it is
-julia	csv-kwargs-unknown	csv-kwargs: Python's csv interface, out of scope (owner's decision): a warning, the CSV read as it is
-julia	csv-kwargs-tab	csv-kwargs: Python's csv interface, out of scope (owner's decision): a warning, the CSV read as it is
 rust	csv-kwargs-tab-escaped	csv-kwargs: Python's csv interface, out of scope (owner's decision): a warning, the CSV read as it is (the original fails on the delimiter `\t`, two characters)
-julia	csv-kwargs-tab-escaped	csv-kwargs: Python's csv interface, out of scope (owner's decision): a warning, the CSV read as it is (the original fails on the delimiter `\t`, two characters)
 rust	csv-kwargs-strict	csv-kwargs: Python's csv interface, out of scope (owner's decision): a warning, the CSV read as it is
 ts	csv-quoting	CSV at csv-parse's defaults (owner's decision): it refuses a quote inside an unquoted field (`a"b`), which Python's csv reads
 ts	csv-unterminated	CSV at csv-parse's defaults (owner's decision): it refuses a quote never closed, which Python's csv reads to the end of the data
 rust	csv-quoting	CSV at the csv crate's defaults (owner's decision): it skips a blank line, which Python's csv reads as an empty row
 rust	ragged	CSV at the csv crate's defaults (owner's decision): it skips a blank line, which Python's csv reads as an empty row
 rust	yaml-blocks	CSV at the csv crate's defaults (owner's decision): it skips a blank line inside the data, which Python's csv reads as an empty row
-julia	csv-quoting	CSV at DelimitedFiles' defaults (owner's decision): it refuses text after a closing quote (`"c"d`), which Python's csv reads as `cd`
-julia	csv-unterminated	CSV at DelimitedFiles' defaults (owner's decision): it refuses a quote never closed, which Python's csv reads to the end of the data
-julia	ragged	CSV at DelimitedFiles' defaults (owner's decision): it skips a blank line, which Python's csv reads as an empty row
-julia	yaml-blocks	CSV at DelimitedFiles' defaults (owner's decision): it skips a blank line inside the data, which Python's csv reads as an empty row
-julia	alignment	Julia's `uppercase` is Unicode's simple case mapping: `ß` stays one letter, not ASCII, so every column is default; Python's `str.upper` makes it `SS` (NOTES.md)

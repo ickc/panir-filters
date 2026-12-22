@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  # Every port on every case, in the four languages, with panir checked out
+  # Every port on every case, in the three languages, with panir checked out
   # beside this repository as in development (its main: the ports follow
   # panir, whose API may change).
   test:
@@ -46,10 +46,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: panir-filters
-      - uses: julia-actions/setup-julia@v3
-        with:
-          version: "1"
-      - uses: julia-actions/cache@v3
       - name: panir's TypeScript package, built
         working-directory: panir/ts
         run: npm ci && npm run build
@@ -60,9 +56,7 @@ jobs:
           curl -fsSL -o "$RUNNER_TEMP/panclude.lua" "https://raw.githubusercontent.com/ickc/panclude/$PANCLUDE_COMMIT/panclude.lua"
           echo "PANCLUDE=$RUNNER_TEMP/panclude.lua" >> "$GITHUB_ENV"
       - name: Set up the ports
-        run: |
-          npm ci
-          julia --project=. -e 'using Pkg; Pkg.instantiate(); using Panir'
+        run: npm ci
       - name: Check the ports
         run: |
           npm run check  # tsc and pyright

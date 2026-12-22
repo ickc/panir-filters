@@ -9,7 +9,7 @@
                                                with the original
     python3 run.py time FILTER --doc DOC       time and memory, original and ports
 
-`--lang python,ts,rust,julia` picks languages (all by default). A port is
+`--lang python,ts,rust` picks languages (all by default). A port is
 run as pandoc runs a JSON filter: the document on stdin, the output format
 as the first argument, the document on stdout. Two documents are the same
 when their JSON is ("the same AST"), `pandoc-api-version` aside. A filter
@@ -25,8 +25,8 @@ set the conversion's options (`NAME.opts`, a JSON object of pandoc's
 defaults-file keys, kept in `expected.jsonl` as `"options"`): the writer's
 options, which pandoc gives a Lua filter (`PANDOC_WRITER_OPTIONS`) but not a
 JSON filter, and panir's conversion has where its host knows them. The
-original runs with them (`pandoc -d NAME.opts`); the Python, TypeScript and
-Julia ports are then run in process, as a host does (`host/`), with them in
+original runs with them (`pandoc -d NAME.opts`); the Python and TypeScript
+ports are then run in process, as a host does (`host/`), with them in
 `ctx.conversion.options`; the Rust ports, which run as JSON filters only,
 without them.
 
@@ -38,13 +38,12 @@ the document goes through `pandoc -L $PANCLUDE` (panclude.lua) first, in
 the filter's directory. Its original runs alone on the same document.
 
 `test` needs only the ports' toolchains (and, for a filter after
-panclude, pandoc and panclude.lua); it runs the Julia ports' cases in one
-Julia process (`julia-cases.jl`), the others a process per case.
+panclude, pandoc and panclude.lua), and runs a process per case.
 `diff`, `expect` and `time` also run the originals: pandoc (`$PANDOC`) for
 Lua ones, and for Python ones a Python with pandocfilters and panflute
 (`$ORACLE_PYTHON`; see `oracle-requirements.txt`), whose output is taken
 as pandoc reads it. Other variables: `$PANIR` (panir's checkout, default
-`../panir`), `$PANCLUDE` (panclude.lua), `$PYTHON`, `$NODE`, `$JULIA`,
+`../panir`), `$PANCLUDE` (panclude.lua), `$PYTHON`, `$NODE`,
 `$TIMEOUT` (seconds a run may take, 300). Rust ports are built (`cargo build --release`) before they
 run.
 """
@@ -65,7 +64,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-LANGS = ("python", "ts", "rust", "julia")
+LANGS = ("python", "ts", "rust")
 env = os.environ.get
 
 
@@ -185,11 +184,6 @@ def port(folder: Path, lang: str, options: bool = False) -> list[str] | None:
         if not (folder / "rust" / "Cargo.toml").exists():
             return None
         return [str(ROOT / "target" / "release" / name)]
-    if lang == "julia":
-        script = folder / "julia" / f"{name}.jl"
-        if not script.exists():
-            return None
-        return [env("JULIA", "julia"), f"--project={ROOT}", "--startup-file=no", str(script)]
     raise ValueError(lang)
 
 
@@ -234,7 +228,7 @@ class Ran:
 def run(cmd: list[str], data: bytes, cwd: Path | None = None, environ: dict | None = None, runs: int = 1) -> Ran:
     """Run a command on `data`, with its time and peak memory (its own,
     from wait4); stopped after `$TIMEOUT` seconds a run (`runs` of them:
-    julia-cases.jl runs every case)."""
+    a driver of host/ runs every case)."""
     start = time.perf_counter()
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=subprocess.PIPE, cwd=cwd, env=environ)
@@ -401,8 +395,8 @@ def known(folder: Path) -> dict[tuple[str, str], str]:
     (format)`, if it differs in that one only; the language perhaps with a
     mode, `python@standalone` (`run.py test` and `diff`), `rust@pandocrs-wasm`
     (a host of `run.py host`), if it differs there only, and perhaps with
-    the run, `julia@pandocjl@host` (`run.py host`) or `@sandbox` (`run.py
-    host --sandbox`); or `*`, every language, a difference the four ports
+    the run, `python@pandocpy@host` (`run.py host`) or `@sandbox` (`run.py
+    host --sandbox`); or `*`, every language, a difference the ports
     share, perhaps with the run, `*@host`. They don't fail a run; one that
     no longer differs does."""
     path = folder / "known.tsv"
@@ -419,7 +413,7 @@ class Tally:
     def add(self, folder: Path, lang: str, name: str, fmt: str, label: str, problem: str | None,
             mode: str = "standalone", run: str | None = None) -> None:
         """A run's result; `known.tsv`'s rows for its language, mode and run
-        (`julia@pandocjl@host`: `run.py host` but not `--sandbox`, which is
+        (`python@pandocpy@host`: `run.py host` but not `--sandbox`, which is
         `@sandbox`), then for its language and mode (`rust@pandocrs-wasm`),
         then for its language in every mode (`rust`), then for every
         language in the run (`*@host`), then in every mode (`*`)."""
@@ -446,35 +440,11 @@ class Tally:
         return 1 if self.failed else 0
 
 
-def julia_in_one(jobs: list[tuple[list[str], dict, Path | None]]) -> list[Ran]:
-    """What each Julia port made of its case, `(scripts, case, directory)`
-    (a chain's scripts in turn; the directory it runs in, if not this one),
-    all in one Julia process (julia-cases.jl): a process per case would
-    compile Panir's walk each time."""
-    lines = "".join(f"{chr(0x1f).join(scripts)}\t{case['format']}\t{chr(0x1f).join(f'{k}={v}' for k, v in case.get('env', {}).items())}\t"
-                    f"{json.dumps(case['options']) if 'options' in case else ''}\t{cwd or ROOT}\t"
-                    f"{json.dumps(case['input'], ensure_ascii=False)}\n"
-                    for scripts, case, cwd in jobs)
-    driver = [env("JULIA", "julia"), f"--project={ROOT}", "--startup-file=no", str(ROOT / "julia-cases.jl")]
-    ran = run(driver, lines.encode(), environ=port_env(), runs=len(jobs))
-    results = ran.out.decode().split("\n")[:-1]  # (newlines only: an output may hold U+2028)
-    if ran.code != 0 or len(results) != len(jobs):
-        sys.exit(f"julia-cases.jl failed (exit {ran.code}): {ran.err.decode(errors='replace')[-2000:]}")
-    out = []
-    for line in results:
-        kind, _, rest = line.partition("\t")
-        if kind == "output":
-            out.append(Ran(0, rest.encode(), b"", 0, 0))
-        else:
-            out.append(Ran(1, b"", rest.replace("\\n", "\n").encode(), 0, 0))
-    return out
-
-
 def cmd_test(args: argparse.Namespace) -> int:
     langs = langs_of(args.lang)
     build(langs)
     tally = Tally(args.verbose)
-    runs = []  # (folder, lang, case, the port's command, or what it made)
+    runs = []  # (folder, lang, case, the port's command)
     for folder in filters(args.filters):
         cases = [{**case, "input": json.loads(included(folder, json.dumps(case["input"]).encode()))}
                  for case in expected(folder) if not needs_pandoc(folder, case)]
@@ -483,11 +453,6 @@ def cmd_test(args: argparse.Namespace) -> int:
                 cmds = ports(folder, lang, "options" in case)
                 if cmds is not None:
                     runs.append((folder, lang, case, cmds))
-    julia = [i for i, (_, lang, _, _) in enumerate(runs) if lang == "julia"]
-    if julia:
-        made = julia_in_one([([cmd[-1] for cmd in runs[i][3]], runs[i][2], workdir(runs[i][0])) for i in julia])
-        for i, ran in zip(julia, made):
-            runs[i] = (*runs[i][:3], ran)
     for folder, lang, case, cmd in runs:
         label = f"{folder.name} {lang} {case['name']} ({case['format']})"
         tally.add(folder, lang, case["name"], case["format"], label, check(cmd, case, label, workdir(folder)))
@@ -570,7 +535,7 @@ def cmd_diff(args: argparse.Namespace) -> int:
 
 
 # The hosts `run.py host` runs the ports in: a mode each, its language, and
-# what it runs. A command (`pandocpy`, `pandocrs`, `pandocjl`: pandoc's
+# what it runs. A command (`pandocpy`, `pandocrs`: pandoc's
 # command line run in process) gets `-F` for each port of the chain, then
 # host/capture.lua, which writes the document as the ports left it; a
 # driver (host/) runs every case in one process, through the host's API.
@@ -580,24 +545,20 @@ HOSTS = {
     "pandocrs-wasm": ("rust", "a Rust port built for wasm32-wasip1, run in process by pandocrs (-F port.wasm)"),
     "pandocrs-native": ("rust", "a Rust port as a JSON filter, a program pandocrs (libpandoc) runs (-F port)"),
     "pandocpy-wasm": ("rust", "the same wasm filter in pandocpy"),
-    "pandocjl-wasm": ("rust", "the same wasm filter in pandocjl"),
     "node-wasm": ("rust", "the same wasm filter in libpandoc.wasm's Node host (wasm-filter.mjs; host/libpandoc-node.mjs)"),
-    "pandocjl": ("julia", "a Julia port as a filter script, run in process by pandocjl (-F port.jl), a process a case"),
     "node": ("ts", "a TypeScript port's filter as a JS function in libpandoc.wasm's Node host (host/libpandoc-node.mjs)"),
     # the Lua originals, for the directory sandbox (inside it, as the document)
     "pandocpy-lua": ("lua", "a Lua original in pandocpy (-L), for the sandbox"),
     "pandocrs-lua": ("lua", "a Lua original in pandocrs (-L), for the sandbox"),
-    "pandocjl-lua": ("lua", "a Lua original in pandocjl (-L), for the sandbox"),
 }
 
 # The modes running a port built for wasm, given what its filter states
 # (`wasm_dirs`).
-WASM = ("pandocrs-wasm", "pandocpy-wasm", "pandocjl-wasm", "node-wasm")
+WASM = ("pandocrs-wasm", "pandocpy-wasm", "node-wasm")
 
 # The modes `host --sandbox` runs.
 # (Not a JSON filter: the sandbox refuses it, status 83, documented.)
-SANDBOXED = ["pandocpy-lua", "pandocrs-lua", "pandocjl-lua", "pandocpy", "python-api", "pandocrs-wasm",
-             "pandocpy-wasm", "pandocjl-wasm", "pandocjl"]
+SANDBOXED = ["pandocpy-lua", "pandocrs-lua", "pandocpy", "python-api", "pandocrs-wasm", "pandocpy-wasm"]
 # What a case of the sandbox's reads from outside its directory: each
 # canary's marker (cases/outside/), by how it is named; in a host, a filter
 # after the include step holds none, in the sandbox or not
@@ -606,16 +567,13 @@ CANARIES = re.compile(rb"(?:CANARY|SECRET)-(DOTDOT|LINK|ABSOLUTE)")
 
 def host_command(mode: str) -> list[str] | None:
     """The command of a mode's host, from the environment (None: not
-    given, the mode is skipped): `$PANDOCPY`, `$PANDOCRS`, `$PANDOCJL` (a
-    command line: `julia -J IMAGE --project=DIR -m LibPandoc`), the drivers'
+    given, the mode is skipped): `$PANDOCPY`, `$PANDOCRS`, the drivers'
     `$HOST_PYTHON` (a Python with libpandoc) and `$LIBPANDOC_NODE` (libpandoc's
     wasm/node.mjs, with `$LIBPANDOC_WASM`)."""
     if mode in ("pandocpy", "pandocpy-wasm", "pandocpy-lua"):
         return [env("PANDOCPY")] if env("PANDOCPY") else None
     if mode in ("pandocrs-wasm", "pandocrs-native", "pandocrs-lua"):
         return [env("PANDOCRS")] if env("PANDOCRS") else None
-    if mode in ("pandocjl", "pandocjl-wasm", "pandocjl-lua"):
-        return shlex.split(env("PANDOCJL")) if env("PANDOCJL") else None
     if mode == "python-api":
         return [env("HOST_PYTHON"), str(ROOT / "host" / "libpandoc_api.py")] if env("HOST_PYTHON") else None
     if mode in ("node", "node-wasm"):
@@ -637,8 +595,6 @@ def host_filters(folder: Path, mode: str) -> list[str] | None:
             path = ROOT / "target" / "release" / name
         elif HOSTS[mode][0] == "rust":
             path = ROOT / "target" / "wasm32-wasip1" / "release" / f"{name}.wasm"
-        elif mode == "pandocjl":
-            path = f / "julia" / f"{name}.jl"
         elif mode == "node":
             path = f / "ts" / f"{name}.ts"
         elif HOSTS[mode][0] == "lua":
@@ -681,10 +637,6 @@ def in_host(cmd: list[str], files: list[str], case: dict, cwd: Path | None = Non
         args = [*cmd, *options, "-f", "json", "-t", case["format"], "-o", str(out), *filters, "-L", lua[-1],
                 *([] if stdin else [str(doc)])]
         environ = {**os.environ, **case.get("env", {})}
-        if cmd[0].endswith("julia") and "JULIA_LOAD_PATH" not in os.environ:
-            # a Julia script's packages (pantable's YAML.jl...) are loaded from
-            # pandocjl's environment: this project's after it (HOSTS.md, H16)
-            environ["JULIA_LOAD_PATH"] = os.pathsep.join(["@", str(ROOT), "@stdlib"])
         if sandbox:
             environ |= {"LIBPANDOC_SANDBOX": str(cwd or tmp), "LIBPANDOC_SANDBOX_WRITE": tmp}
         return run(args, doc.read_bytes() if stdin else b"", cwd=cwd or (Path(tmp) if sandbox else None), environ=environ)
