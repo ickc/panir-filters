@@ -1,7 +1,7 @@
 # panir-filters
 
 Real pandoc filters, ported to each language of
-[panir](https://github.com/ickc/panir) (Python, TypeScript, Rust, Julia)
+[panir](https://github.com/ickc/panir) (Python, TypeScript, Rust)
 and checked against their originals, to find what panir's filter API lacks
 or makes awkward. The list of gaps, [`GAPS.md`](GAPS.md), is the product;
 the ports are the means.
@@ -29,6 +29,10 @@ the process's and no call into pandoc (`HOSTS.md`, "What each filter
 needs", from the runs in the hosts); amsthm is among them since its ports
 mirror the proposed v4.0.0, whose note pandoc has read with the document
 (`amsthm/NOTES.md`).
+
+The ports to Julia were dropped with panir's Julia package (2026-12-22):
+the tag `julia-final` has them, and the findings and times here still name
+them, and its host `pandocjl`, as measured.
 
 ## What goes here
 
@@ -66,7 +70,7 @@ One folder per filter:
   whose wasm port is given more than its filter's `wasm-dirs`); with `NAME.opts`, a JSON object of pandoc's
   defaults-file keys, the conversion's options, the writer's among them,
   which a JSON filter is not given: the original runs with them, the
-  Python, TypeScript and Julia ports in process, as a host does, with
+  Python and TypeScript ports in process, as a host does, with
   them in `ctx.conversion.options`, the Rust ports without), and
   `expected.jsonl`, what the
   original made of each under pandoc 3.15, one line per document and
@@ -77,26 +81,25 @@ One folder per filter:
   cases don't: only `run.py host` runs it); committed, so the tests need
   neither pandoc nor the
   original's runtime;
-- `python/`, `ts/`, `rust/`, `julia/`: the ports, each written as someone
+- `python/`, `ts/`, `rust/`: the ports, each written as someone
   using that language and panir would write it;
 - `NOTES.md`: what was awkward or missing, per language, and every place
   a port differs from its original;
 - `known.tsv`, if any: the differences `NOTES.md` explains (`language`,
   perhaps with the one mode it differs in, as `rust@pandocrs-wasm` or
-  `python@standalone`, and the one run, as `julia@pandocjl@host` (`run.py
+  `python@standalone`, and the one run, as `python@pandocpy@host` (`run.py
   host`, not `--sandbox`: `@sandbox`), or `*` for every language, a
-  difference the four ports share, perhaps with the run, `*@host`; case or
+  difference the ports share, perhaps with the run, `*@host`; case or
   document, perhaps with the one format it differs in, as `name
   (markdown)`; why); they don't fail a run, and one that stops differing
   does.
 
 At the top: `run.py`, the runner; one Cargo workspace for the Rust ports
 (`Cargo.toml`), one Node.js package for the TypeScript ones and the type
-checkers (`package.json`, `tsconfig.json`, `pyrightconfig.json`), one
-Julia project (`Project.toml`); `tojson.lua`, which writes what an
+checkers (`package.json`, `tsconfig.json`, `pyrightconfig.json`);
+`tojson.lua`, which writes what an
 original Lua filter made; `oracle-requirements.txt`, what the Python
-originals need; `julia-cases.jl`, which runs the Julia ports' cases in one
-process; `host/`, which runs a Python or TypeScript port in process, as a
+originals need; `host/`, which runs a Python or TypeScript port in process, as a
 host running filter scripts does (for a case's options, and for
 `CHECK_UNIQUE=1`), and the drivers of `run.py host`
 (`libpandoc_api.py`, `libpandoc-node.mjs`, `capture.lua`); `fetch-docs.sh`, pandoc's test documents for the
@@ -109,14 +112,13 @@ panir is a checkout beside this one (`../panir`, or `$PANIR`), with its
 TypeScript package built (`npm ci && npm run build` in `panir/ts`). Then,
 once:
 
-    npm ci                                                # TypeScript, tsc, pyright
-    julia --project=. -e 'using Pkg; Pkg.instantiate()'   # Panir.jl from ../panir/julia
+    npm ci                               # TypeScript, tsc, pyright
 
 and:
 
     python3 run.py test                  # every port on every case
     PANCLUDE=../panclude/panclude.lua python3 run.py test pantable   # with pandoc on PATH
-    python3 run.py test list-table --lang rust,julia -v
+    python3 run.py test list-table --lang rust,ts -v
     npm run check                        # tsc and pyright on the ports
 
 pyright checks the Python ports (`*/python/`, named on its command line:
@@ -128,10 +130,7 @@ beside this one too (`../libpandoc-python`; it needs no build for this).
 `run.py` builds the Rust ports (`cargo build --release`), and runs each
 port as pandoc runs a JSON filter: Python with panir from
 `../panir/python/src` (`$PYTHON`, default `python3`), TypeScript with
-Node.js 22.18 or later as it is (`$NODE`), Rust from `target/release`,
-Julia with this project (`$JULIA`), whose cases `test` runs in one Julia
-process (each case in a new module, through `Panir.handoff`: a process per
-case compiles Panir's walk again each time). Two documents are the same
+Node.js 22.18 or later as it is (`$NODE`), Rust from `target/release`. Two documents are the same
 when their JSON is ("the same AST"), `pandoc-api-version` aside; an
 original's output is taken as pandoc reads it (`pandoc -f json -t json`
 for a Python one), as pandoc reads what a filter writes.
@@ -148,8 +147,7 @@ Inside libpandoc's hosts (libpandoc 1.16 or later: its include step
 appends, which pantable's cases need), built from their checkouts as
 their READMEs say (`HOSTS.md` lists the commits), named by
 `$PANDOCPY`, `$HOST_PYTHON` (a Python with libpandoc), `$PANDOCRS`,
-`$PANDOCJL` (a command line: `julia -J IMAGE --project=DIR -m
-LibPandoc`), `$LIBPANDOC_NODE` (libpandoc's `wasm/node.mjs`) and
+`$LIBPANDOC_NODE` (libpandoc's `wasm/node.mjs`) and
 `$LIBPANDOC_WASM`; a mode whose host isn't named is skipped. A wasm port
 is given the directories its filter's `wasm-dirs` names, and a case's
 `NAME.env` more, as `LIBPANDOC_WASM_DIRS`; `run.py` sets the variable

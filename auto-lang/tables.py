@@ -2,14 +2,14 @@
 """The Unicode script table of auto-lang's ports, one per language, made
 from the original's own table, `upstream/script-ranges.lua` (generated
 upstream from the Unicode 15.0.0 Character Database; the data is
-Unicode's, under `upstream/UNICODE-LICENSE`), so that the four ports and
+Unicode's, under `upstream/UNICODE-LICENSE`), so that the ports and
 the original classify every code point alike.
 
-    python3 auto-lang/tables.py           writes the four tables
+    python3 auto-lang/tables.py           writes the three tables
     python3 auto-lang/tables.py --check   fails if one is not what it writes
 
-Writes `python/script_ranges.py`, `ts/script-ranges.ts`,
-`rust/src/script_ranges.rs` and `julia/script-ranges.jl`: the scripts'
+Writes `python/script_ranges.py`, `ts/script-ranges.ts` and
+`rust/src/script_ranges.rs`: the scripts'
 names, the right-to-left ones, every code point range of a script's own
 (`strong`, sorted, with its script), the ranges of Script=Inherited, and
 each script's Script_Extensions ranges (`ext`), as the original's table
@@ -124,31 +124,10 @@ def rust(t: dict) -> str:
     return "\n".join(out) + "\n"
 
 
-def julia(t: dict) -> str:
-    # (eight hex digits: a UInt32 each, whatever the value)
-    def rs(ranges):
-        return "[" + ", ".join(f"(0x{a:08X}, 0x{b:08X})" for a, b in ranges) + "]"
-
-    out = [f"# {HEADER.format(**t)}", ""]
-    out.append(f'const VERSION = "{t["version"]}"')
-    out.append("const NAMES = Set([" + ", ".join(f'"{n}"' for n in t["names"]) + "])")
-    out.append("const RTL = Set([" + ", ".join(f'"{n}"' for n in t["rtl"]) + "])")
-    out.append("# (first, last, script), sorted")
-    out.append("const STRONG = Tuple{UInt32, UInt32, String}[")
-    out += [f'    (0x{a:08X}, 0x{b:08X}, "{s}"),' for a, b, s in t["strong"]]
-    out.append("]")
-    out.append(f"const INHERITED = Tuple{{UInt32, UInt32}}{rs(t['inherited'])}")
-    out.append("const EXT = Dict{String, Vector{Tuple{UInt32, UInt32}}}(")
-    out += [f'    "{n}" => {rs(r)},' for n, r in t["ext"].items()]
-    out.append(")")
-    return "\n".join(out) + "\n"
-
-
 TARGETS = {
     "python/script_ranges.py": python,
     "ts/script-ranges.ts": typescript,
     "rust/src/script_ranges.rs": rust,
-    "julia/script-ranges.jl": julia,
 }
 
 
