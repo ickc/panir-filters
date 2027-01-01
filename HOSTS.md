@@ -183,10 +183,10 @@ libpandoc-rs `42aee39`, libpandoc-python `4171201`, LibPandoc.jl
 `run.py host`: 8,598 runs, 8,339 the original's, 259 known, none failing
 (before: 8,327 and 271).
 
-## Since: amsthm follows its proposed v4.0.0 (2026-11-18)
+## Since: amsthm follows its v4.0.0, then only proposed (2026-11-18)
 
 amsthm's ports now mirror the owner's proposed v4.0.0 (the stack of pull
-requests ickc/pandoc-amsthm#39 to #48, not merged yet; `amsthm/NOTES.md`):
+requests ickc/pandoc-amsthm#39 to #48, released as v4.0.0 since; `amsthm/NOTES.md`):
 a theorem's note is a span that pandoc has read with the document, and
 the `info` attribute is plain text, so the original calls no reader, and
 no port does. Gone with it: the Python and Julia ports' optional

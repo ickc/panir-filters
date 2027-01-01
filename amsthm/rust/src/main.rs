@@ -178,27 +178,19 @@ impl Font {
         }
     }
 
-    /// In LaTeX, the font of the text around a reference applies to what
-    /// `\ref` and an in-text citation print; `\eqref` is upright, which
-    /// undoes a shape (italic, small caps) but not bold.
+    /// In LaTeX, the font of the text around a reference applies to what a
+    /// citation and `\ref` print; `\eqref` is upright, which undoes a shape
+    /// (italic, small caps) but not bold.
     fn applies_to(self, x: &Inline) -> bool {
-        let shape = self != Font::Bold;
         match x {
-            Inline::Cite(cite) => {
-                let mode = match cite.citations.as_slice() {
-                    [c] => Some(c.mode),
-                    [] => None,
-                    _ => Some(CitationMode::NormalCitation), // (`\eqref{a}, \eqref{b}`)
-                };
-                mode == Some(CitationMode::AuthorInText)
-                    || (!shape && mode == Some(CitationMode::NormalCitation))
-            }
+            Inline::Cite(_) => true,
             Inline::RawInline(raw) => {
                 let command = |name: &str| {
                     raw.text
                         .strip_prefix(name)
                         .is_some_and(|rest| rest.starts_with('{') && rest.ends_with('}'))
                 };
+                let shape = self != Font::Bold;
                 raw.format.as_str() == "tex" && (command("\\ref") || (!shape && command("\\eqref")))
             }
             _ => false,
@@ -231,30 +223,64 @@ fn merge_consecutive(font: Font, content: &mut Vec<Inline>) {
     *content = out;
 }
 
+/// Emphasis around emphasised text: both go (`\emph` toggles).
+fn cancel_emphasis(content: Vec<Inline>) -> Vec<Inline> {
+    let font = Font::Italic;
+    let undone = content.into_iter().flat_map(|mut child| {
+        if let Some(xs) = font.content_mut(&mut child) {
+            std::mem::take(xs)
+        } else if matches!(child, Inline::Space | Inline::SoftBreak | Inline::LineBreak) {
+            vec![child]
+        } else {
+            vec![font.wrap(vec![child])]
+        }
+    });
+    undone.collect()
+}
+
+/// Takes back what `Wrap` did inside a citation: `\emph` toggles, so for it
+/// the same change again; any other font's elements are unwrapped.
+struct Unwrap(Font);
+
+impl Filter for Unwrap {
+    fn inline(&mut self, x: &mut Inline, _: &mut Ctx) -> Option<Vec<Inline>> {
+        let font = self.0;
+        if font == Font::Italic && matches!(x, Inline::Str(_)) {
+            return Some(vec![font.wrap(vec![std::mem::replace(x, Inline::Space)])]);
+        }
+        let content = std::mem::take(font.content_mut(x)?);
+        Some(if font == Font::Italic {
+            cancel_emphasis(content)
+        } else {
+            content
+        })
+    }
+}
+
 /// Each Str in the font; an element of the font in it undone for emphasis
 /// (`\emph` toggles), flattened for the others (bold in bold is bold); the
-/// references the font applies to in it; then neighbouring elements of the
-/// font in a block joined.
+/// references the font applies to in it, whole (what the walk did to a
+/// citation's prefix and suffix taken back); then neighbouring elements of
+/// the font in a block joined.
 struct Wrap(Font);
 
 impl Filter for Wrap {
-    fn inline(&mut self, x: &mut Inline, _: &mut Ctx) -> Option<Vec<Inline>> {
+    fn inline(&mut self, x: &mut Inline, ctx: &mut Ctx) -> Option<Vec<Inline>> {
         let font = self.0;
+        if let Inline::Cite(cite) = x {
+            let undo = &mut Unwrap(font);
+            for c in &mut cite.citations {
+                ctx.apply(&mut c.prefix, undo)?;
+                ctx.apply(&mut c.suffix, undo)?;
+            }
+            ctx.apply(&mut cite.content, undo)?;
+        }
         if matches!(x, Inline::Str(_)) || font.applies_to(x) {
             return Some(vec![font.wrap(vec![std::mem::replace(x, Inline::Space)])]);
         }
         let content = font.content_mut(x)?;
         if font == Font::Italic {
-            let undone = std::mem::take(content).into_iter().flat_map(|mut child| {
-                if let Some(xs) = font.content_mut(&mut child) {
-                    std::mem::take(xs)
-                } else if matches!(child, Inline::Space | Inline::SoftBreak | Inline::LineBreak) {
-                    vec![child]
-                } else {
-                    vec![font.wrap(vec![child])]
-                }
-            });
-            return Some(undone.collect());
+            return Some(cancel_emphasis(std::mem::take(content)));
         }
         let flat = std::mem::take(content).into_iter().flat_map(|mut child| {
             match font.content_mut(&mut child) {
@@ -1289,57 +1315,64 @@ fn environment(div: &mut Div, options: &mut Options, ctx: &mut Ctx) -> Option<()
 // ---------------------------------------------------------------------------
 // References
 
-/// The environment a citation's id names, and whether to name it: `@Euler`
-/// is `@euler`, the environment's name before the number.
-fn reference_target(id: &str, known: impl Fn(&str) -> bool) -> Option<(String, bool)> {
-    if known(id) {
-        return Some((id.into(), false));
-    }
-    let mut chars = id.chars();
-    let first = chars.next().filter(char::is_ascii_uppercase)?;
-    let lower = format!("{}{}", first.to_ascii_lowercase(), chars.as_str());
-    known(&lower).then_some((lower, true))
-}
-
-/// Whether a citation has a prefix or suffix (`[see @a]`, `[@a, p. 3]`),
-/// which a reference to an environment would drop.
-fn has_affix(c: &Citation) -> bool {
-    !c.prefix.is_empty() || !c.suffix.is_empty()
-}
-
-/// The ids of `[@a; @b]`, each an environment's, none with a prefix or
-/// suffix (which the list would drop); else None, for citeproc.
-fn multi_ref(cite: &Cite, known: &HashMap<String, String>) -> Option<Vec<String>> {
-    if cite.citations.len() < 2 {
+/// A citation of environments, all its keys, as text; None if any key is
+/// not. Each part means what it does for a paper: `@a` is "Theorem 1" (as
+/// "Smith (2020)"), `[@a]` "(Theorem 1)", `[-@a]` the number alone, `[see @a,
+/// x]` "(see Theorem 1, x)", `[@a; @b]` "(Theorem 1; Theorem 2)". Without any
+/// name there are no parentheses, and commas between.
+fn cite_text(
+    cite: &Cite,
+    options: &Options,
+    number: impl Fn(&str) -> Inline,
+) -> Option<Vec<Inline>> {
+    let known = |c: &Citation| options.identifiers.contains_key(c.id.as_str());
+    if !cite.citations.iter().all(known) {
         return None;
     }
-    cite.citations
-        .iter()
-        .map(|c| {
-            let ok = c.mode == CitationMode::NormalCitation
-                && known.contains_key(c.id.as_str())
-                && !has_affix(c);
-            ok.then(|| c.id.to_string())
-        })
-        .collect()
-}
-
-fn ref_list(ids: &[String], one: impl Fn(&str) -> Vec<Inline>) -> Vec<Inline> {
+    let suppressed = |c: &Citation| c.mode == CitationMode::SuppressAuthor;
+    let any_named = !cite.citations.iter().all(suppressed);
+    let one = |c: &Citation| match options.names.get(c.id.as_str()) {
+        Some(name) if !suppressed(c) => named(name, number(&c.id)),
+        _ => vec![number(&c.id)],
+    };
     let mut out = vec![];
-    for (i, id) in ids.iter().enumerate() {
-        if i > 0 {
-            out.extend([",".into(), Inline::Space]);
+    let mut rest: Vec<Vec<Inline>> = vec![];
+    for (i, c) in cite.citations.iter().enumerate() {
+        if i == 0 && c.mode == CitationMode::AuthorInText {
+            // in the sentence; what follows in brackets is in parentheses
+            out = one(c);
+            if !c.suffix.is_empty() {
+                rest.push(c.suffix.clone());
+            }
+        } else {
+            let mut part = c.prefix.clone();
+            if !part.is_empty() {
+                part.push(Inline::Space);
+            }
+            part.extend(one(c));
+            part.extend(c.suffix.iter().cloned());
+            rest.push(part);
         }
-        out.extend(one(id));
     }
-    out
-}
-
-fn single(cite: &Cite) -> Option<&Citation> {
-    match cite.citations.as_slice() {
-        [c] => Some(c),
-        _ => None,
+    if rest.is_empty() {
+        return Some(out);
     }
+    if !out.is_empty() {
+        out.push(Inline::Space);
+    }
+    if any_named {
+        out.push("(".into());
+    }
+    for (i, part) in rest.into_iter().enumerate() {
+        if i > 0 {
+            out.extend([if any_named { ";" } else { "," }.into(), Inline::Space]);
+        }
+        out.extend(part);
+    }
+    if any_named {
+        out.push(")".into());
+    }
+    Some(out)
 }
 
 /// `\ref{id}` or `\eqref{id}` (any command, its argument up to the last
@@ -1352,154 +1385,89 @@ fn raw_ref(text: &str) -> Option<(&str, &str)> {
     (!name.is_empty()).then_some((name, id))
 }
 
-/// Once per id, a reference to an unnumbered environment; and a citation of
-/// several that is left to citeproc.
-fn warn_unnumbered(x: &Inline, options: &mut Options) {
-    let ids: Vec<String> = match x {
-        Inline::Cite(cite) => cite.citations.iter().map(|c| c.id.to_string()).collect(),
+/// Once per id, a reference to an unnumbered environment, and `@Euler` for
+/// `@euler`, which named the environment in v3; and a citation of
+/// environments and other keys.
+fn warn_refs(x: &Inline, options: &mut Options) {
+    let ids: Vec<&str> = match x {
+        Inline::Cite(cite) => cite.citations.iter().map(|c| c.id.as_str()).collect(),
         Inline::RawInline(r) if r.format.as_str() == "tex" => match raw_ref(&r.text) {
-            Some(("ref" | "eqref", id)) => vec![id.into()],
+            Some(("ref" | "eqref", id)) => vec![id],
             _ => vec![],
         },
         _ => vec![],
     };
+    let (mut ours, mut others) = (false, false);
     for id in ids {
-        if let Some((target, _)) = reference_target(&id, |i| options.unnumbered.contains(i))
-            && options.warned.insert(target.clone())
-        {
-            warn(format!(
-                "reference to the unnumbered environment {target}; LaTeX prints the last number before it, other output leaves it unresolved"
-            ));
+        if options.unnumbered.contains(id) {
+            ours = true;
+            if options.warned.insert(id.into()) {
+                warn(format!(
+                    "reference to the unnumbered environment {id}; LaTeX prints the last number before it, other output leaves it unresolved"
+                ));
+            }
+        } else if options.identifiers.contains_key(id) {
+            ours = true;
+        } else {
+            others = true;
+            let mut lower = id.to_string();
+            if let Some(first) = lower.get_mut(..1) {
+                first.make_ascii_lowercase();
+            }
+            if matches!(x, Inline::Cite(_))
+                && lower != id
+                && (options.identifiers.contains_key(&lower) || options.unnumbered.contains(&lower))
+                && options.warned.insert(id.into())
+            {
+                warn(format!(
+                    "@{id} is no environment; since amsthm v4, @{lower} gives the name and the number (see {PORTING_GUIDE})"
+                ));
+            }
         }
     }
-    let Inline::Cite(cite) = x else { return };
-    // [see @a], [@a, p. 3]: one environment, with a prefix or suffix
-    if let Some(c) = single(cite).filter(|c| has_affix(c))
-        && (reference_target(&c.id, |i| options.identifiers.contains_key(i)).is_some()
-            || reference_target(&c.id, |i| options.unnumbered.contains(i)).is_some())
-    {
+    if matches!(x, Inline::Cite(_)) && ours && others {
         warn(format!(
-            "a reference to an environment cannot carry a prefix or suffix, and is left to citeproc: {}",
+            "a citation mixes environments with other keys, and is left to citeproc: {}",
             stringify(x)
         ));
     }
-    if cite.citations.len() < 2 {
-        return;
-    }
-    let (mut ours, mut others, mut named_, mut affixed) = (false, false, false, false);
-    for c in &cite.citations {
-        affixed |= has_affix(c);
-        if options.identifiers.contains_key(c.id.as_str())
-            || options.unnumbered.contains(c.id.as_str())
-        {
-            ours = true;
-        } else if reference_target(&c.id, |i| options.identifiers.contains_key(i)).is_some() {
-            named_ = true;
-        } else {
-            others = true;
-        }
-    }
-    let text = stringify(x);
-    if named_ {
-        warn(format!(
-            "a reference to several environments cannot name them, and is left to citeproc: {text}"
-        ));
-    } else if ours && others {
-        warn(format!(
-            "a citation mixes environments with other keys, and is left to citeproc: {text}"
-        ));
-    } else if ours && affixed {
-        warn(format!(
-            "a reference to several environments cannot carry a prefix or suffix, and is left to citeproc: {text}"
-        ));
-    }
 }
 
-/// The number, a link to the environment, perhaps led by its name, in
-/// parentheses with `paren`.
-fn ref_link(id: &str, number: &str, paren: bool, name: Option<&str>) -> Vec<Inline> {
-    let link: Inline = Link {
+/// The environment's number, a link to it; only the number is linked, as
+/// hyperref links what `\ref` and `\eqref` print.
+fn ref_link(id: &str, options: &Options) -> Inline {
+    Link {
         attr: Attr::default(),
-        content: vec![number.into()],
+        content: vec![options.identifiers[id].as_str().into()],
         target: Target::new(&format!("#{id}"), ""),
     }
-    .into();
-    let out = match name {
-        Some(name) => named(name, link),
-        None => vec![link],
-    };
-    parenthesised(out, paren)
+    .into()
 }
 
-fn parenthesised(mut out: Vec<Inline>, paren: bool) -> Vec<Inline> {
-    if paren {
-        out.insert(0, "(".into());
-        out.push(")".into());
-    }
-    out
-}
-
-/// Not LaTeX: `[@id]`, `@id`, `\ref{id}`, `\eqref{id}` to numbers.
+/// Not LaTeX: citations of environments, and `\ref` and `\eqref` in raw TeX.
 fn resolve(x: &Inline, options: &Options) -> Option<Vec<Inline>> {
-    let known = &options.identifiers;
     match x {
-        Inline::Cite(cite) => {
-            if let Some(ids) = multi_ref(cite, known) {
-                return Some(ref_list(&ids, |i| ref_link(i, &known[i], true, None)));
+        Inline::Cite(cite) => cite_text(cite, options, |id| ref_link(id, options)),
+        Inline::RawInline(r) if r.format.as_str() == "tex" => {
+            let (kind, id) = raw_ref(&r.text)?;
+            if !options.identifiers.contains_key(id) {
+                return None;
             }
-            // (with a prefix or suffix, for citeproc, as [@a; @b] is)
-            let c = single(cite).filter(|c| !has_affix(c))?;
-            let (id, is_named) = reference_target(&c.id, |i| known.contains_key(i))?;
-            let name = if is_named {
-                options.names.get(&id).map(String::as_str)
-            } else {
-                None
-            };
-            match c.mode {
-                CitationMode::NormalCitation => Some(ref_link(&id, &known[&id], true, name)),
-                CitationMode::AuthorInText => Some(ref_link(&id, &known[&id], false, name)),
-                CitationMode::SuppressAuthor => None,
+            match kind {
+                "ref" => Some(vec![ref_link(id, options)]),
+                "eqref" => Some(vec!["(".into(), ref_link(id, options), ")".into()]),
+                _ => None,
             }
         }
-        Inline::RawInline(r) if r.format.as_str() == "tex" => match raw_ref(&r.text) {
-            Some((kind @ ("ref" | "eqref"), id)) if known.contains_key(id) => {
-                Some(ref_link(id, &known[id], kind == "eqref", None))
-            }
-            _ => None,
-        },
         _ => None,
     }
 }
 
-/// LaTeX: a citation of an environment to `\ref` or `\eqref`, perhaps led by
-/// its name (`Theorem~\ref{euler}`).
+/// LaTeX: a citation of environments, the numbers `\ref`s.
 fn cite_to_ref(cite: &Cite, options: &Options) -> Option<Vec<Inline>> {
-    let known = &options.identifiers;
-    if let Some(ids) = multi_ref(cite, known) {
-        return Some(ref_list(&ids, |i| {
-            vec![Inline::raw("latex", format!("\\eqref{{{i}}}"))]
-        }));
-    }
-    // (with a prefix or suffix, for citeproc, as [@a; @b] is)
-    let c = single(cite).filter(|c| !has_affix(c))?;
-    if !matches!(
-        c.mode,
-        CitationMode::NormalCitation | CitationMode::AuthorInText
-    ) {
-        return None;
-    }
-    let paren = c.mode == CitationMode::NormalCitation;
-    let (id, is_named) = reference_target(&c.id, |i| known.contains_key(i))?;
-    match options.names.get(&id).filter(|_| is_named) {
-        None => Some(vec![Inline::raw(
-            "latex",
-            format!("\\{}{{{id}}}", if paren { "eqref" } else { "ref" }),
-        )]),
-        Some(name) => Some(parenthesised(
-            named(name, Inline::raw("latex", format!("\\ref{{{id}}}"))),
-            paren,
-        )),
-    }
+    cite_text(cite, options, |id| {
+        Inline::raw("latex", format!("\\ref{{{id}}}"))
+    })
 }
 
 /// LaTeX: the div's own blocks between `\begin{...}` and `\end{...}`, sharing
@@ -1548,9 +1516,44 @@ fn latex_environment(div: &mut Div, options: &mut Options, ctx: &mut Ctx) -> Opt
 // ---------------------------------------------------------------------------
 // The two passes
 
-/// The options, the header-includes, the headings' numbers, and (not LaTeX)
-/// the environments; in LaTeX, the identifiers, for the references before
-/// their environments.
+/// The first pass's walk: each environment set, or, in LaTeX, its identifier
+/// kept, for the references before it; and, in the body, the headings
+/// counted.
+struct Environments<'a> {
+    options: &'a mut Options,
+    latex: bool,
+    sections: bool,
+}
+
+impl Filter for Environments<'_> {
+    fn order(&self) -> Order {
+        Order::Topdown
+    }
+
+    fn block(&mut self, x: &mut Block, ctx: &mut Ctx) -> Option<Vec<Block>> {
+        let options = &mut *self.options;
+        match x {
+            Block::Header(h) if self.sections && !self.latex => count(h, options),
+            Block::Div(d) if self.latex => {
+                let t = options.find(&d.attr.classes, true)?;
+                if !d.attr.identifier.is_empty() {
+                    let (id, theorem) = (d.attr.identifier.to_string(), &options.theorems[t]);
+                    options.names.insert(id.clone(), theorem.text.clone());
+                    if !theorem.numbered {
+                        options.unnumbered.insert(id.clone());
+                    }
+                    options.identifiers.insert(id, String::new());
+                }
+            }
+            Block::Div(d) => environment(d, options, ctx)?,
+            _ => {}
+        }
+        None
+    }
+}
+
+/// The options, the header-includes, and the environments: those in the
+/// metadata, then the body's.
 #[derive(Default)]
 struct First {
     options: Option<Options>,
@@ -1565,7 +1568,7 @@ impl Filter for First {
     fn pandoc(&mut self, doc: &mut Pandoc, ctx: &mut Ctx) -> Option<()> {
         let format = ctx.format().unwrap_or_default();
         self.latex = LATEX_LIKE.contains(&format);
-        let options = ctx.ok(read_options(&doc.meta, &Writer::of(ctx.conversion())))?;
+        let mut options = ctx.ok(read_options(&doc.meta, &Writer::of(ctx.conversion())))?;
         if options
             .counters
             .values()
@@ -1587,29 +1590,23 @@ impl Filter for First {
         } else if HTML_LIKE.contains(&format) && options.css {
             add_header_include(&mut doc.meta, Block::raw("html", CSS), false);
         }
+        // The metadata first, as LaTeX sets an abstract before the body. Its
+        // headings are not sections of the document (pandoc-crossref leaves
+        // the titles of its lists there), so they are not counted.
+        let mut environments = Environments {
+            options: &mut options,
+            latex: self.latex,
+            sections: false,
+        };
+        let mut front = Pandoc::new(vec![]);
+        front.meta = std::mem::take(&mut doc.meta);
+        ctx.apply(&mut front, &mut environments)?;
+        doc.meta = front.meta;
+        environments.sections = true;
+        ctx.apply(&mut doc.blocks, &mut environments)?;
         self.options = Some(options);
+        ctx.skip_children();
         Some(())
-    }
-
-    fn block(&mut self, x: &mut Block, ctx: &mut Ctx) -> Option<Vec<Block>> {
-        let options = self.options.as_mut()?;
-        match x {
-            Block::Header(h) if !self.latex => count(h, options),
-            Block::Div(d) if self.latex => {
-                let t = options.find(&d.attr.classes, true)?;
-                if !d.attr.identifier.is_empty() {
-                    let (id, theorem) = (d.attr.identifier.to_string(), &options.theorems[t]);
-                    options.names.insert(id.clone(), theorem.text.clone());
-                    if !theorem.numbered {
-                        options.unnumbered.insert(id.clone());
-                    }
-                    options.identifiers.insert(id, String::new());
-                }
-            }
-            Block::Div(d) => environment(d, options, ctx)?,
-            _ => {}
-        }
-        None
     }
 }
 
@@ -1662,7 +1659,7 @@ impl Filter for Second {
         if !matches!(x, Inline::Cite(_) | Inline::RawInline(_)) {
             return None;
         }
-        warn_unnumbered(x, &mut self.options);
+        warn_refs(x, &mut self.options);
         match x {
             Inline::Cite(cite) if self.latex => cite_to_ref(cite, &self.options),
             _ if self.latex => None,

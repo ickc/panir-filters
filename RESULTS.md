@@ -114,12 +114,11 @@ Known differences (`known.tsv`, explained in each `NOTES.md`):
   28 runs); pandoc's Lua making an empty list item `[Plain []]` once the
   original reads the list's `content` (every language, 4 runs); and Rust,
   run as a JSON filter, without the writer's options the original's
-  tests give (36 runs: the same in process, by `cargo test`). Since
-  2026-11-18 the ports mirror amsthm's proposed v4.0.0 (`amsthm/NOTES.md`):
-  its 340 cases (85 documents, 4 formats, 27 documents with the writer's
-  options, none failing in the original; 348 and 87 since `646d53e`) are
-  the original's in every language, none known; the notes are spans pandoc has read, and the two
-  test cases with lists for bodies have words.
+  tests give (36 runs: the same in process, by `cargo test`). The
+  ports now mirror amsthm v4.0.0 (`amsthm/NOTES.md`): its 356 cases (89
+  documents, 4 formats, 28 of the documents with the writer's options,
+  none failing in the original) are the original's in every language, none
+  known, as are the made documents and the three textbooks.
 
 How long the whole suite (`run.py test`) takes per language: with 70
 cases, Python 1.5 s, TypeScript 4.8 s (a Node.js process per case), Rust
@@ -170,7 +169,7 @@ three ports changed by panir#17 (`given`) kept their counts.
 | first-line-indent | 192 (Lua; 173 without its CSS) | 148 (130) | 106 (88) | 212 (194; 229 before #17) | 111 (92) |
 | count-para | 130 (Lua; 117 without its CSS) | 138 (125) | 102 (89) | 221 (210; 235 before #17) | 91 (90) |
 | auto-lang | 294 (Lua; its table of scripts, 279 lines, generated) | 256 | 227 | 412 | 207 |
-| amsthm | 1,033 (Lua) | 718 | 619 | 1,400 (and a test of 41) | 602 |
+| amsthm (v4.0.0; Julia: v3.1.1) | 1,066 (Lua) | 740 | 659 | 1,422 (and a test of 38) | 602 |
 
 Rust is two to five times the others on these small filters: rustfmt's
 layout (a `let ... else` is three lines, a struct literal one per field),
@@ -306,6 +305,9 @@ in its font, put back). On the documents with maps (best of 3):
 | auto-lang, the pandoc manual, every script (1.7 MB) | 0.46 s, 151 MB | 0.18 s, 33 MB | 0.15 s, 151 MB | 0.02 s, 26 MB | 1.78 s, 449 MB |
 | amsthm, the textbook, 738 environments (11.2 MB), html | 1.39 s, 380 MB | 0.42 s, 94 MB | 0.30 s, 306 MB | 0.05 s, 63 MB | 3.40 s, 606 MB |
 | amsthm, the textbook, latex | 0.87 s, 379 MB | 0.31 s, 94 MB | 0.28 s, 293 MB | 0.04 s, 73 MB | 3.12 s, 585 MB |
+
+(amsthm's rows were measured at its proposed v4.0.0, before the release's
+changes to citations.)
 
 Here the comparison is of the filters, not of reading JSON. The Lua
 original of auto-lang is the slowest of the five on War and Peace, 5 s,
@@ -487,7 +489,7 @@ environments, against none: +0.06 s for the Lua original, +0.25 for
 Python (`libpandoc.read`), +0.21 for Julia, +0.15 (libpandoc-rs) to
 +0.28 (libpandoc-python) for the Rust wasm filter, and +0.02 for the Rust
 port without a reader (the plain-text rule). (Since 2026-11-18 amsthm's
-ports mirror its proposed v4.0.0, whose note is a span pandoc has read
+ports mirror its v4.0.0, whose note is a span pandoc has read
 with the document: no call, so none of this cost.)
 
 ## pantable (rounds 2 and 3, the last)

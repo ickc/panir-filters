@@ -1,35 +1,54 @@
 # amsthm
 
-ickc/pandoc-amsthm's `amsthm.lua`, the largest filter of round 1 (1,427
-lines at the proposed v4.0.0): amsthm's theorem and proof environments,
-declared in the metadata by style (`plain`, `definition`, `remark`, and
-styles of one's own), with counters shared (`Theorem: [Lemma]`) or within
-LaTeX's sectioning units (`parent_counter`), written as divs of their
-class. In LaTeX and beamer, amsthm's own: `\newtheorem`s and
-`\newtheoremstyle`s in `header-includes`, `\begin{...}...\end{...}` around
-the div's blocks, citations of identifiers `\ref` and `\eqref`. In any
-other format the filter numbers as amsthm would (sections counted as LaTeX
+ickc/pandoc-amsthm's `amsthm.lua`, the largest filter of round 1 (1,389
+lines at v4.0.0): amsthm's theorem and proof environments, declared in
+the metadata by style (`plain`, `definition`, `remark`, and styles of
+one's own), with counters shared (`Theorem: [Lemma]`) or within LaTeX's
+sectioning units (`parent_counter`), written as divs of their class. In
+LaTeX and beamer, amsthm's own: `\newtheorem`s and `\newtheoremstyle`s in
+`header-includes`, `\begin{...}...\end{...}` around the div's blocks, and
+`\ref` for the number in a citation of an environment. In any other
+format the filter numbers as amsthm would (sections counted as LaTeX
 counts them, which needs the writer's options), sets the heading
 (`Theorem 1 (note).`) and the body in the style's fonts, holding nested
 environments out of them, ends a proof with a symbol (or puts it at
-`\qedhere`), and makes citations of identifiers links to the numbers; HTML
-gets a little CSS. Two top-down filters, sharing their state as Lua's
-upvalues. The owner's own filter: its behaviour questions are answered
-from its README, its design notes, and its own tests, which are the cases
-here.
+`\qedhere`), and makes the numbers in citations links; HTML gets a little
+CSS. Two top-down passes, sharing their state as Lua's upvalues. The
+owner's own filter: its behaviour questions are answered from its README,
+its design notes, and its own tests, which are among the cases here.
 
-**The version mirrored** is the proposed v4.0.0 (`upstream/ORIGIN`:
-`544ff6c`, the tip of the stack of pull requests ickc/pandoc-amsthm#39 to
-#48, not merged yet): eight fixes, then the note moved from the `info`
-attribute to a span, then (`646d53e`) four of the findings below, then
-(`544ff6c`) the attribute trimmed in one pass. Until 2026-11-18 the ports mirrored v3.1.1
-(`ba1008f`), whose note was the attribute read as markdown by the filter
-(`pandoc.read`), round 3's call into pandoc; the ports read it with the
-host's pandoc where they had one and kept a note of plain text as its
-words where they had none, and `known.tsv` had 60 rows for it and for
-two test cases whose bodies were lists. All of that is gone (the git
-history has it): the filter, and every port, is pure, calling no reader,
-reading no file and no variable.
+**The version mirrored** is the release v4.0.0 (`upstream/ORIGIN`). The
+filter, and every port, is pure: it calls no reader and reads no file or
+variable but the writer's options.
+
+## References
+
+A citation whose keys are all environments' identifiers is written as
+text, each part with the meaning it has for a paper (`cite_text`):
+
+| written | prints | LaTeX gets |
+|---|---|---|
+| `@a` | Theorem 1 | `Theorem~\ref{a}` |
+| `[@a]` | (Theorem 1) | `(Theorem~\ref{a})` |
+| `[-@a]` | 1 | `\ref{a}` |
+| `[see @a, p. 2]` | (see Theorem 1, p. 2) | |
+| `[@a; @b]` | (Theorem 1; Theorem 2) | |
+| `[-@a; -@b]` | 1, 2 | |
+| `@a [p. 3]` | Theorem 1 (p. 3) | |
+
+The name is the environment's (none: the number alone); outside LaTeX the
+number is a link. `\ref{a}` and `\eqref{a}` in raw TeX stay in LaTeX and
+are the number, in parentheses for `\eqref`, elsewhere. Warnings, once per
+id: a reference to an unnumbered environment (left unresolved outside
+LaTeX), and `@A` where only `a` is an environment (v3's way to ask for the
+name); and one for each citation that mixes environments with other keys,
+which is left to citeproc.
+
+In a body set in a font, every citation and `\ref` is put in that font
+whole (`\eqref` only in bold, being upright): what the walk that sets the
+font did to a citation's prefix and suffix is undone first, by toggling
+again for emphasis, by unwrapping for bold and small capitals (whose
+unwrapping takes the author's own of that kind too).
 
 ## The note
 
@@ -130,90 +149,41 @@ conversion's `options` in process.
   onto a last one, likewise (`heading-edge`, `heading-more`, `bodies`);
   the body font is each `Str` wrapped, emphasis in italics undone, bold in
   bold flattened, neighbouring elements joined, and the citations and
-  `\ref`s the font applies to wrapped, with nested environments held out
-  (`bodies`, `italic-ref`, `styles-more`), as placeholders whose attribute
-  starts with a mark no document knows, so a user's div with
-  `amsthm-held` is an ordinary div (`held-attribute`, `held-more`).
+  `\ref`s the font applies to wrapped (above), with nested environments
+  held out (`bodies`, `italic-ref`, `styles-more`, `affixed-fonts`), as
+  placeholders whose attribute starts with a mark no document knows, so a
+  user's div with `amsthm-held` is an ordinary div (`held-attribute`,
+  `held-more`).
+- **Order**: the metadata's environments are set first, as LaTeX sets an
+  abstract before the body, and its headings are not sections
+  (`metadata-headings`).
 - **`\qedhere`**: in math, each `\qedhere` not followed by a letter is
   `\quad` and the symbol; a raw `tex` or `latex` inline of it (blanks
   around) is the symbol's span, after the blanks before it are removed;
   nested environments keep theirs (`qedhere`, `qedhere-more`).
-- **References**: `[@a]` `(1)`, `@a` `1`, `@A` `Theorem 1` (the
-  capitalised id of an environment's), `[@a; @b]` each in parentheses;
-  `\ref{a}` and `\eqref{a}` raw TeX (format `tex` only); a reference to an
-  unnumbered environment left, with one warning per id; one with a prefix
-  or suffix (`[see @a]`, `[@a, p. 3]`, `@a [p. 3]`) left to citeproc with
-  a warning each, as several are; in LaTeX `\ref` and `\eqref`,
-  `Theorem~\ref{euler}` (`refs`, `named-ref`, `multi-ref`,
-  `unnumbered-ref`, `affixed-ref`, `affixed-more`).
-
 Every warning is the original's, word for word and in its order: checked
 for each case in LaTeX and markdown, every language against the original
 (not by `run.py`, which compares documents only).
 
 ## For the owner
 
-### Filed and fixed upstream (proposed)
+All that the ports found in v3.1.1 (ickc/pandoc-amsthm#31 to #38) and in
+the proposed v4.0.0 is fixed or settled in the release, but for these,
+which the ports mirror:
 
-What this file listed as looking unintended in v3.1.1 was filed as
-ickc/pandoc-amsthm#31 to #38 and is fixed by the stack #39 to #46 (then
-the porting filter, #47, and the note span, #48); the ports here follow
-each fix:
-
-| issue | v3.1.1 | fix | cases here |
-|---|---|---|---|
-| #31 | the test cases `named-ref` and `proof-note` had lists for bodies (`A.`: an ordered list of one empty item, which pandoc's Lua turned into `[Plain []]` once the filter read the list's `content`) | #39: words for bodies | `named-ref`, `proof-note` (the twins `named-ref-text`, `proof-note-plain` and their known rows gone) |
-| #32 | `[see @a]` and `[@a, p. 3]` lost their prefix and locator | #40: left to citeproc with a warning, as several are | `affixed-ref`, `affixed-more`, `refs` |
-| #33 | a heading first in an environment took the heading in (`<h1>Theorem 1. A heading`), the symbol the last | #41: a heading keeps its own line | `heading-edge`, `heading-more`, `bodies` |
-| #34 | a user's div with `amsthm-held` became a copy of the first nested environment | #42: the placeholders' mark is the address of their list | `held-attribute`, `held-more`, `bodies` |
-| #35 | a map's key kept its backslash: `Foo\*` was the environment `Foo\`, `\newtheorem*{Foo\}` | #43: a backslash before punctuation dropped | `escaped-keys`, `escaped-more`, `theorems` |
-| #36 | `Foo*: [Bar]` shared a counter that does not exist (`\newtheorem{Bar}[Foo*]`) | #44: numbered on its own, with a warning | `unnumbered-shared`, `unnumbered-more`, `theorems` |
-| #37 | `name_to_text: {proof: ""}` named the proof `proof.` in HTML and `\proofname{}` in LaTeX | #45: an empty name is none | `proof-name-empty`, `theorems` |
-| #38 | `name_to_text` or `qed_symbol` of the wrong shape stopped with Lua's error | #46: ignored with a warning naming the key | `meta-shapes`, `name-to-text-*`, `qed-symbol-blocks`, `-true`, `-list` |
-
-### Found in the v4 original while porting it
-
-At `8606511`, five small things, each a document run as `pandoc -L
-amsthm.lua -t markdown doc.md` (pandoc 3.14), front matter `amsthm:
-{plain: [Theorem]}`. The owner took four upstream in `646d53e`, which the
-ports follow:
-
-1. **Fixed in `646d53e`: a blank span was a note, a blank attribute
-   not.** `[ ]{.info} Body.` gave `Theorem 1 ( ).`; now a blank span is no
-   note (`note-edges`, Theorem 5; upstream's `note-span`).
-2. **Fixed in `646d53e`: an empty span with the attribute warned "using
-   the span" and gave no note.** Now the attribute is the note, without the
-   warning (`note-both`, Theorems 2 and 4; upstream's `note-attribute`).
-3. **Fixed in `646d53e`: the spaces at the attribute's ends were kept.**
-   `info="trailing "` gave `(trailing )`; now they are dropped, before the
-   markup test and the warnings quote it (`note-text`, Theorem 4).
-4. **Fixed in `646d53e`: `name_to_text: ""` warned, `name_to_text:` did
-   not.** Now the test is the value's text being empty
-   (`name-to-text-quoted`).
-5. **Left as it is: with both forms on one div, the attribute stays on
-   it** in other output (`data-info="the attribute"` in HTML) while the
-   heading shows the span's note (`note-both`, Theorem 1).
-
-New at `646d53e`:
-
-6. **The trim of the attribute takes time quadratic in its length.**
-   `info:match("^%s*(.-)%s*$")` tries `%s*$` at each place the lazy
-   `.-` reaches, and a run of spaces inside is scanned again each time. A
-   document (as JSON, or HTML input) with `info` set to `x`, 40,000
-   spaces and `y` takes 4.5 s with `pandoc -L amsthm.lua -f json -t
-   markdown` (0.03 s at `8606511`), 20,000 0.9 s, 10,000 0.24 s; the
-   match alone on 80,000 spaces 14 s. Expected: linear, as
-   `info:match("^%s*(.*%S)") or ""` is (0.0001 s on the same string; the
-   same result on it, on `" a b  "`, `"   "` and `""`). An untrusted
-   document can make the filter take minutes. The ports trim in linear
-   time (Python's `strip`, Rust's `trim_matches`, Julia's `strip`, a loop
-   in TypeScript): the same output, only faster.
-   **Fixed upstream** in the next commit, `544ff6c` (the one-pass match
-   above), which is the original here now: that line is its only change.
-7. **`name_to_text`'s new test is its text, so an empty list is silent
-   too.** `name_to_text: []` (and `[""]`) no longer warns, where
-   `qed_symbol: []` does ("not math or text"); a list of names
-   (`[a]`) still warns. Harmless; pinned by `name-to-text-empty-list`.
+1. **A bare `-@a` with a locator runs into it.** `See -@a [p. 3].`, with
+   `a` the first theorem, gives `See 1p. 3.`, and `-@a [p. 3; @a]`
+   `1p. 3; Theorem 1` in parentheses (`pandoc -L amsthm.lua -t plain`,
+   pandoc 3.15): pandoc gives the suffix no leading space, and no name
+   means no parentheses and nothing between. Expected: `1 (p. 3)`, as
+   `@a [p. 3]` gives `Theorem 1 (p. 3)` (`affixed-more`).
+2. **With both forms of a note on one div, the attribute stays on it** in
+   other output (`data-info="the attribute"` in HTML) while the heading
+   shows the span's note (`note-both`, Theorem 1).
+3. **`name_to_text`'s test is its text, so an empty list is silent.**
+   `name_to_text: []` (and `[""]`) does not warn, where `qed_symbol: []`
+   does ("not math or text"); a list of names (`[a]`) warns
+   (`name-to-text-empty-list`).
 
 ## By language
 
@@ -221,6 +191,7 @@ New at `646d53e`:
 |---|---|---|---|---|---|
 | two passes, shared state | `return {pass1, pass2}`, an upvalue | `main([first, second])`, a module `State` | `runFilter([first, second])`, module `let`s | `apply_with` after `apply_with`, the options moved into the second | `run_filter([first_pass => :topdown, second_pass => :topdown])`, `const` `Ref`s |
 | a theorem, the proof | a class, a subclass with its own `to_header` | a dataclass, a subclass | a class with a `proof` flag | a struct with a `proof` flag | a struct with a `proof` flag |
+| the metadata walked before the blocks | `pandoc.Pandoc({}, doc.meta):walk(f).meta` | `Pandoc(meta=doc.meta)`, walked, its meta taken | `Pandoc([], { meta: doc.meta })`, likewise | `Pandoc::new(vec![])` with `meta` moved in and out | — |
 | a div's theorem, two classes compared | `theorem ~= found` | `is not` | `!==` | an index into the list | `!==` |
 | a sub-walk from a function | `pandoc.Div(div.content):walk{...}` | `div.content.walk(f)` | `applyFilter(div.content, f)` | `ctx.apply(&mut div.content, &mut f)?` | `walk!(f, div.content)` |
 | a font's filter, for each font | a table built by a function | a `Filter` built by a function | an object built by a function | `struct Wrap(Font)` | `struct Wrap{T}`, a method per kind |

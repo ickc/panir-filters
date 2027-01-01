@@ -135,7 +135,7 @@ writer's options (`env`: `PANDOC_WRITER_OPTIONS`, -N and the top-level
 division, which its own tests use and a JSON filter is not given), and,
 for its notes, `pandoc.read` (round 3): the ports read a note of plain
 text as pandoc would, and keep any other as text (`amsthm/NOTES.md`;
-since 2026-11-18 the ports mirror the proposed v4.0.0, whose note is a
+since 2026-11-18 the ports mirror v4.0.0, whose note is a
 span pandoc has read with the document, and call no reader). Its
 features add `env` and `raw`; `cite` is its cross-references.
 

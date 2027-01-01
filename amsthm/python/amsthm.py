@@ -23,6 +23,7 @@ Cheung; BSD-3-Clause, see ../LICENSE).
 import math
 import re
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from panir import (
@@ -88,6 +89,8 @@ def warn(message: str) -> None:
     print(f"[amsthm] warning: {message}", file=sys.stderr)
 
 
+# A raw TeX command with one argument, such as `\ref{id}`.
+RAW_REF = re.compile(r"\\([A-Za-z]+)\{(.*)\}", re.S)
 PORTING_GUIDE = "https://ickc.github.io/pandoc-amsthm/porting.html"
 # An `info` attribute that reads as it did as markdown in v3: ASCII letters
 # and digits, Lua's spaces, anything not ASCII and `,.;:!?()/-`; not an
@@ -99,6 +102,19 @@ PLAIN_TEXT = re.compile(r"[A-Za-z0-9 \t\n\v\f\r\x80-\U0010ffff,.;:!?()/-]*")
 # Fonts: an element of one around each Str, and what that does to nesting
 
 
+def cancel_emphasis(x: Inline) -> list[Inline]:
+    """Emphasis around emphasized text: both go (`\\emph` toggles)."""
+    out: list[Inline] = []
+    for child in x.content:  # pyright: ignore[reportAttributeAccessIssue]
+        if isinstance(child, Emph):
+            out += child.content
+        elif isinstance(child, BLANK):
+            out.append(child)
+        else:
+            out.append(Emph(child))
+    return out
+
+
 def wrap_strs(font: Font) -> Filter:
     """Each Str in the font; an element of the font in it undone for
     emphasis (`\\emph` toggles), flattened for the others (bold in bold is
@@ -108,18 +124,7 @@ def wrap_strs(font: Font) -> Filter:
     f.on(Str)(lambda s: font(s))
 
     if font is Emph:
-
-        @f.on(font)
-        def cancel(x: Inline) -> list[Inline]:
-            out: list[Inline] = []
-            for child in x.content:  # pyright: ignore[reportAttributeAccessIssue]
-                if isinstance(child, font):
-                    out += child.content  # pyright: ignore[reportAttributeAccessIssue]
-                elif isinstance(child, BLANK):
-                    out.append(child)
-                else:
-                    out.append(font(child))
-            return out
+        f.on(font)(cancel_emphasis)
 
     else:
 
@@ -163,20 +168,33 @@ def merge_consecutive(font: Font):
     return merge
 
 
+def undo_font(font: Font) -> Filter:
+    """Takes back what `wrap_strs` did inside a citation: `\\emph` toggles, so
+    for it the same change again; any other font's elements are unwrapped."""
+    f = Filter()
+    if font is Emph:
+        f.on(Str)(lambda s: font(s))
+        f.on(font)(cancel_emphasis)
+    else:
+        f.on(font)(lambda x: list(x.content))  # pyright: ignore[reportAttributeAccessIssue]
+    return f
+
+
 def font_ref(font: Font):
-    """In LaTeX, the font of the text around a reference applies to what
-    `\\ref` and an in-text citation print; `\\eqref` is upright, which
-    undoes a shape (italic, small caps) but not bold. Those it applies to
-    are put in the font, as LaTeX prints them."""
+    """In LaTeX, the font of the text around a reference applies to what a
+    citation and `\\ref` print; `\\eqref` is upright, which undoes a shape
+    (italic, small caps) but not bold. Those it applies to are put in the
+    font, whole: what the walk did to a citation's prefix and suffix is taken
+    back."""
     shape = font is not Strong
+    undo = undo_font(font)
 
     def ref(x: Cite | RawInline) -> Inline | None:
         if isinstance(x, Cite):
-            mode = x.citations[0].mode if len(x.citations) == 1 else None
-            if len(x.citations) > 1:
-                mode = CitationMode.NormalCitation  # (`\eqref{a}, \eqref{b}`)
-            if mode != CitationMode.AuthorInText and (shape or mode != CitationMode.NormalCitation):
-                return None
+            for c in x.citations:
+                c.prefix.walk(undo)
+                c.suffix.walk(undo)
+            x.content.walk(undo)
         elif x.format != "tex" or not (re.fullmatch(r"\\ref\{.*\}", x.text, re.S) or (not shape and re.fullmatch(r"\\eqref\{.*\}", x.text, re.S))):
             return None
         return font(x)
@@ -787,133 +805,102 @@ def environment(div: Div, options: Options) -> Div | None:
     return div
 
 
-def reference_target(identifier: str, known: dict[str, str] | set[str]) -> tuple[str, bool] | None:
-    """The environment a citation's id names, and whether to name it:
-    `@Euler` is `@euler`, the environment's name before the number."""
-    if identifier in known:
-        return identifier, False
-    lower = re.sub("^[A-Z]", lambda m: m[0].lower(), identifier)
-    if lower != identifier and lower in known:
-        return lower, True
-    return None
-
-
-def has_affix(c: Citation) -> bool:
-    """Whether a citation has a prefix or suffix (`[see @a]`, `[@a, p. 3]`),
-    which a reference to an environment would drop."""
-    return bool(c.prefix or c.suffix)
-
-
-def multi_ref(cite: Inline, known: dict[str, str]) -> list[str] | None:
-    """The ids of `[@a; @b]`, each an environment's, none with a prefix or
-    suffix (which the list would drop); else None, for citeproc."""
-    if not isinstance(cite, Cite) or len(cite.citations) < 2:
+def cite_text(cite: Cite, options: Options, number: Callable[[str], Inline]) -> list[Inline] | None:
+    """A citation of environments, all its keys, as text; None if any key is
+    not. Each part means what it does for a paper: `@a` is "Theorem 1" (as
+    "Smith (2020)"), `[@a]` "(Theorem 1)", `[-@a]` the number alone, `[see
+    @a, x]` "(see Theorem 1, x)", `[@a; @b]` "(Theorem 1; Theorem 2)".
+    Without any name there are no parentheses, and commas between."""
+    citations = cite.citations
+    if any(c.id not in options.identifiers for c in citations):
         return None
-    for c in cite.citations:
-        if c.mode != CitationMode.NormalCitation or c.id not in known or has_affix(c):
-            return None
-    return [c.id for c in cite.citations]
+    any_named = any(c.mode != CitationMode.SuppressAuthor for c in citations)
 
+    def one(c: Citation) -> list[Inline]:
+        name = options.names.get(c.id)
+        if c.mode == CitationMode.SuppressAuthor or name is None:
+            return [number(c.id)]
+        return named(name, number(c.id))
 
-def ref_list(ids: list[str], one) -> list[Inline]:
     out: list[Inline] = []
-    for i, identifier in enumerate(ids):
+    rest: list[list[Inline]] = []
+    for i, c in enumerate(citations):
+        if i == 0 and c.mode == CitationMode.AuthorInText:
+            # in the sentence; what follows in brackets is in parentheses
+            out = one(c)
+            if c.suffix:
+                rest.append(list(c.suffix))
+        else:
+            prefix = [*c.prefix, Space()] if c.prefix else []
+            rest.append([*prefix, *one(c), *c.suffix])
+    if not rest:
+        return out
+    if out:
+        out.append(Space())
+    if any_named:
+        out.append(Str("("))
+    for i, part in enumerate(rest):
         if i:
-            out += [Str(","), Space()]
-        out += one(identifier)
+            out += [Str(";" if any_named else ","), Space()]
+        out += part
+    if any_named:
+        out.append(Str(")"))
     return out
 
 
-def cite_id_mode(cite: Cite) -> tuple[str, CitationMode] | tuple[None, None]:
-    if len(cite.citations) != 1:
-        return None, None
-    return cite.citations[0].id, cite.citations[0].mode
+def warn_refs(x: Cite | RawInline, options: Options) -> None:
+    """Once per id, a reference to an unnumbered environment, and `@Euler` for
+    `@euler`, which named the environment in v3; and a citation of
+    environments and other keys."""
 
+    def once(identifier: str, message: str) -> None:
+        if identifier not in options.warned:
+            options.warned.add(identifier)
+            warn(message)
 
-def warn_unnumbered(x: Cite | RawInline, options: Options) -> None:
-    """Once per id, a reference to an unnumbered environment; and a citation
-    of several that is left to citeproc."""
     ids: list[str] = []
     if isinstance(x, Cite):
         ids = [c.id for c in x.citations]
-    elif x.format == "tex" and (m := re.fullmatch(r"\\([A-Za-z]+)\{(.*)\}", x.text, re.S)) and m[1] in ("ref", "eqref"):
+    elif x.format == "tex" and (m := RAW_REF.fullmatch(x.text)) and m[1] in ("ref", "eqref"):
         ids = [m[2]]
+    ours = others = False
     for identifier in ids:
-        target = reference_target(identifier, options.unnumbered)
-        if target and target[0] not in options.warned:
-            options.warned.add(target[0])
-            warn(f"reference to the unnumbered environment {target[0]}; LaTeX prints the last number before it, other output leaves it unresolved")
-    # [see @a], [@a, p. 3]: one environment, with a prefix or suffix
-    if isinstance(x, Cite) and len(x.citations) == 1 and has_affix(c := x.citations[0]):
-        if reference_target(c.id, options.identifiers) or reference_target(c.id, options.unnumbered):
-            warn(f"a reference to an environment cannot carry a prefix or suffix, and is left to citeproc: {stringify(x)}")
-    if isinstance(x, Cite) and len(x.citations) > 1:
-        ours = others = named_ = affixed = False
-        for c in x.citations:
-            affixed = affixed or has_affix(c)
-            if c.id in options.identifiers or c.id in options.unnumbered:
-                ours = True
-            elif reference_target(c.id, options.identifiers):
-                named_ = True
-            else:
-                others = True
-        if named_:
-            warn(f"a reference to several environments cannot name them, and is left to citeproc: {stringify(x)}")
-        elif ours and others:
-            warn(f"a citation mixes environments with other keys, and is left to citeproc: {stringify(x)}")
-        elif ours and affixed:
-            warn(f"a reference to several environments cannot carry a prefix or suffix, and is left to citeproc: {stringify(x)}")
+        if identifier in options.unnumbered:
+            ours = True
+            once(identifier, f"reference to the unnumbered environment {identifier}; LaTeX prints the last number before it, other output leaves it unresolved")
+        elif identifier in options.identifiers:
+            ours = True
+        else:
+            others = True
+            lower = re.sub("^[A-Z]", lambda m: m[0].lower(), identifier)
+            if isinstance(x, Cite) and lower != identifier and (lower in options.identifiers or lower in options.unnumbered):
+                once(identifier, f"@{identifier} is no environment; since amsthm v4, @{lower} gives the name and the number (see {PORTING_GUIDE})")
+    if isinstance(x, Cite) and ours and others:
+        warn(f"a citation mixes environments with other keys, and is left to citeproc: {stringify(x)}")
 
 
-def ref_link(identifier: str, number: str, paren: bool, name: str | None = None) -> list[Inline]:
-    """The number, a link to the environment, perhaps led by its name, in
-    parentheses with `paren`."""
-    link = Link(Str(number), url="#" + identifier)
-    out: list[Inline] = named(name, link) if name else [link]
-    return [Str("("), *out, Str(")")] if paren else out
+def ref_link(identifier: str, options: Options) -> Link:
+    """The environment's number, a link to it; only the number is linked, as
+    hyperref links what `\\ref` and `\\eqref` print."""
+    return Link(Str(options.identifiers[identifier]), url="#" + identifier)
 
 
 def resolve(x: Cite | RawInline, options: Options) -> list[Inline] | None:
-    """Not LaTeX: `[@id]`, `@id`, `\\ref{id}`, `\\eqref{id}` to numbers."""
-    known = options.identifiers
-    if (ids := multi_ref(x, known)) is not None:
-        return ref_list(ids, lambda i: ref_link(i, known[i], True))
+    """Not LaTeX: citations of environments, and `\\ref` and `\\eqref` in
+    raw TeX."""
     if isinstance(x, Cite):
-        identifier, mode = cite_id_mode(x)
-        if identifier is not None and has_affix(x.citations[0]):
-            return None  # (for citeproc, as [@a; @b] is)
-        target = reference_target(identifier, known) if identifier is not None else None
-        if target:
-            identifier, is_named = target
-            name = options.names.get(identifier) if is_named else None
-            if mode in (CitationMode.NormalCitation, CitationMode.AuthorInText):
-                return ref_link(identifier, known[identifier], mode == CitationMode.NormalCitation, name)
-    elif x.format == "tex" and (m := re.fullmatch(r"\\([A-Za-z]+)\{(.*)\}", x.text, re.S)):
-        if m[1] in ("ref", "eqref") and m[2] in known:
-            return ref_link(m[2], known[m[2]], m[1] == "eqref")
+        return cite_text(x, options, lambda i: ref_link(i, options))
+    if x.format == "tex" and (m := RAW_REF.fullmatch(x.text)) and m[2] in options.identifiers:
+        if m[1] == "ref":
+            return [ref_link(m[2], options)]
+        if m[1] == "eqref":
+            return [Str("("), ref_link(m[2], options), Str(")")]
     return None
 
 
 def cite_to_ref(cite: Cite, options: Options) -> list[Inline] | None:
-    """LaTeX: a citation of an environment to `\\ref` or `\\eqref`, perhaps
-    led by its name (`Theorem~\\ref{euler}`)."""
-    known = options.identifiers
-    if (ids := multi_ref(cite, known)) is not None:
-        return ref_list(ids, lambda i: [RawInline("latex", f"\\eqref{{{i}}}")])
-    identifier, mode = cite_id_mode(cite)
-    # (with a prefix or suffix, for citeproc, as [@a; @b] is)
-    if identifier is None or has_affix(cite.citations[0]) or mode not in (CitationMode.NormalCitation, CitationMode.AuthorInText):
-        return None
-    paren = mode == CitationMode.NormalCitation
-    target = reference_target(identifier, known)
-    if target is None:
-        return None
-    identifier, is_named = target
-    name = options.names.get(identifier) if is_named else None
-    if not name:
-        return [RawInline("latex", f"\\{'eqref' if paren else 'ref'}{{{identifier}}}")]
-    out = named(name, RawInline("latex", f"\\ref{{{identifier}}}"))
-    return [Str("("), *out, Str(")")] if paren else out
+    """LaTeX: a citation of environments, the numbers `\\ref`s."""
+    return cite_text(cite, options, lambda i: RawInline("latex", f"\\ref{{{i}}}"))
 
 
 UNSAFE = (Math, Cite, Image, RawInline)
@@ -972,6 +959,51 @@ state = State()
 first, second = Filter(traverse="topdown"), Filter(traverse="topdown")
 
 
+def environments(options: Options) -> Filter:
+    """The first pass's walk: each environment set, or, in LaTeX, its
+    identifier kept, for the references before it."""
+    f = Filter(traverse="topdown")
+
+    @f.on(Div)
+    def div(d: Div) -> Div | None:
+        if not state.latex:
+            return environment(d, options)
+        theorem = find_theorem(options, d.classes, True)
+        if theorem is not None and d.identifier:
+            options.identifiers[d.identifier] = ""
+            options.names[d.identifier] = theorem.text
+            if not theorem.numbered:
+                options.unnumbered.add(d.identifier)
+        return None
+
+    return f
+
+
+def body(options: Options) -> Filter:
+    """`environments`, and the headings counted, as they are in the body."""
+    f = environments(options)
+
+    @f.on(Header)
+    def count(h: Header) -> None:
+        """\\section* and the like step no counter, nor do headings LaTeX
+        doesn't number."""
+        o = options
+        if state.latex or h.level > o.counter_depth or h.level > o.numbered_depth or "unnumbered" in h.classes:
+            return
+        if stringify(h) in o.ignored_headings:
+            return
+        o.header_counters[h.level] = o.header_counters.get(h.level, 0) + 1
+        if h.level != o.part_level:
+            for level in range(h.level + 1, math.floor(o.counter_depth) + 1):
+                o.header_counters[level] = 0
+        # restart each counter numbered within this level or above it
+        for name, c in o.counters.items():
+            if c.first <= h.level <= c.depth:
+                o.theorem_counters.pop(name, None)
+
+    return f
+
+
 @first.on(Pandoc)
 def configure(doc: Pandoc, ctx: Context) -> None:
     state.latex = ctx.format in LATEX_LIKE
@@ -985,41 +1017,14 @@ def configure(doc: Pandoc, ctx: Context) -> None:
         add_header_include(doc.meta, RawBlock("latex", options_latex(options)))
     elif ctx.format in HTML_LIKE and options.css:
         add_header_include(doc.meta, RawBlock("html", CSS))
-
-
-@first.on(Header)
-def count(h: Header) -> None:
-    """\\section* and the like step no counter, nor do headings LaTeX
-    doesn't number."""
-    o = state.options
-    assert o is not None
-    if state.latex or h.level > o.counter_depth or h.level > o.numbered_depth or "unnumbered" in h.classes:
-        return
-    if stringify(h) in o.ignored_headings:
-        return
-    o.header_counters[h.level] = o.header_counters.get(h.level, 0) + 1
-    if h.level != o.part_level:
-        for level in range(h.level + 1, math.floor(o.counter_depth) + 1):
-            o.header_counters[level] = 0
-    # restart each counter numbered within this level or above it
-    for name, c in o.counters.items():
-        if c.first <= h.level <= c.depth:
-            o.theorem_counters.pop(name, None)
-
-
-@first.on(Div)
-def first_div(d: Div) -> Div | None:
-    assert state.options is not None
-    if state.latex:
-        # the ids, for the references before their environments
-        theorem = find_theorem(state.options, d.classes, True)
-        if theorem is not None and d.identifier:
-            state.options.identifiers[d.identifier] = ""
-            state.options.names[d.identifier] = theorem.text
-            if not theorem.numbered:
-                state.options.unnumbered.add(d.identifier)
-        return None
-    return environment(d, state.options)
+    # The metadata first, as LaTeX sets an abstract before the body. Its
+    # headings are not sections of the document (pandoc-crossref leaves the
+    # titles of its lists there), so they are not counted.
+    front = Pandoc(meta=doc.meta)
+    front.walk(environments(options))
+    doc.meta = front.meta
+    doc.blocks.walk(body(options))
+    ctx.skip_children()
 
 
 @second.on(Div)
@@ -1031,14 +1036,14 @@ def second_div(d: Div) -> Div | None:
 @second.on(Cite)
 def cite(c: Cite) -> list[Inline] | None:
     assert state.options is not None
-    warn_unnumbered(c, state.options)
+    warn_refs(c, state.options)
     return cite_to_ref(c, state.options) if state.latex else resolve(c, state.options)
 
 
 @second.on(RawInline)
 def raw(r: RawInline) -> list[Inline] | None:
     assert state.options is not None
-    warn_unnumbered(r, state.options)
+    warn_refs(r, state.options)
     return None if state.latex else resolve(r, state.options)
 
 

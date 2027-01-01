@@ -26,8 +26,8 @@ the round in a page in [`ROUND1.md`](ROUND1.md).
 
 Of the 25 filters, 20 are pure: they need no directory, no variable of
 the process's and no call into pandoc (`HOSTS.md`, "What each filter
-needs", from the runs in the hosts); amsthm is among them since its ports
-mirror the proposed v4.0.0, whose note pandoc has read with the document
+needs", from the runs in the hosts); amsthm is among them since its v4.0.0,
+whose note pandoc has read with the document
 (`amsthm/NOTES.md`).
 
 The ports to Julia were dropped with panir's Julia package (2026-12-22):

@@ -36,7 +36,8 @@ found with the fifth batch, the owner's two filters (`auto-lang`,
 `amsthm`), the last of round 1: what they found of panir#17's API in use
 is in "The API of panir#17, used", after 35. Rounds 2 and 3 (filters
 that read files and call pandoc) found 41 to 44, at the end; what they
-found in the hosts is `HOSTS.md`. pantable's move to panir's YAML header
+found in the hosts is `HOSTS.md`. 52, at the end too, was found bringing
+amsthm's ports to the original's v4.0.0. pantable's move to panir's YAML header
 helpers (panir#21, 2026-11-19) found 49 to 51.
 
 | # | gap | languages | round 1 filters hitting it | status |
@@ -1360,8 +1361,7 @@ How common: 1 of 21 (amsthm).
 ## Round 2 and 3: what the filters that read files and call pandoc found in panir
 
 Round 2's and 3's filters (include-files, include-code-files, multibib,
-amsthm's notes, until its ports followed the proposed v4.0.0 on
-2026-11-18, and pantable: CSV and YAML in a code block, markdown
+amsthm's notes, until its v4.0.0, and pantable: CSV and YAML in a code block, markdown
 cells read with pandoc, an included file) were mostly about the hosts:
 those gaps are in `HOSTS.md`. What they found in panir itself (45 and 46
 pantable's; its options are YAML in the code block, not metadata, so
@@ -1381,6 +1381,7 @@ nothing of panir's metadata; its widths count code points as Python's
 | 49 | `to_data` and `Options.text` drop raw inlines: `\t` in a header, raw TeX to pandoc's markdown, arrives empty | all | 1: pantable (`csv-kwargs`' tab, Python) | open (low) |
 | 50 | an option under two spellings (`fancy-table`, `fancy_table`): `Options` takes keys as written, each port writes the fallback | all | 1: pantable | open (low) |
 | 51 | TypeScript: `Options`' readers as functions: `options[shape].call(options, key)` and a cast | TypeScript | 1: pantable | open (low) |
+| 52 | a walk of the metadata alone (Lua's `pandoc.Pandoc({}, doc.meta):walk(f).meta`): `Meta` is no fragment a filter can be applied to; each port builds an empty document around it | all | 1: amsthm | open (low) |
 
 ## 41. pandoc.path's functions
 
@@ -1621,3 +1622,23 @@ const value = (options[shape] as (key: string) => ReturnType<Options[S]>).call(o
 
 **Proposed**: none needed (a switch on the shape reads as well); noted
 as the one cast the header cost. Low.
+
+## 52. A walk of the metadata alone
+
+Found with amsthm (v4.0.0).
+
+**The original**: the environments in the metadata are set before the
+body's, by a filter without the body's `Header` function:
+`doc.meta = pandoc.Pandoc({}, doc.meta):walk(environments).meta`, then
+`doc.blocks:walk(body)`.
+
+**panir**: the blocks are walked alone (`doc.blocks.walk(f)`,
+`applyFilter(doc.blocks, f)`, `ctx.apply(&mut doc.blocks, f)`), the
+metadata not: Python's and TypeScript's `Meta` is a plain mapping, and
+Rust's `Meta` is not `Walkable`. Each port does as the original does,
+with an empty document to hold it, moving the metadata in and out.
+
+**Proposed**: `Meta` as a fragment in each (Rust: `impl Walkable for
+Meta`), or a "Coming from Lua" line with the three lines. Low.
+
+How common: 1 of 24.
