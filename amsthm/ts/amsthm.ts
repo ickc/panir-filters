@@ -689,12 +689,17 @@ function environment(div: Div, o: Options): Div | undefined {
 /** A citation of environments, all its keys, as text; undefined if any key is
  * not. Each part means what it does for a paper: `@a` is "Theorem 1" (as
  * "Smith (2020)"), `[@a]` "(Theorem 1)", `[-@a]` the number alone, `[see @a,
- * x]` "(see Theorem 1, x)", `[@a; @b]` "(Theorem 1; Theorem 2)". Without any
- * name there are no parentheses, and commas between. */
+ * x]` "(see Theorem 1, x)", `[@a; @b]` "(Theorem 1; Theorem 2)". In
+ * brackets without any name there are no parentheses, and commas between. */
 function citeText(cite: Cite, o: Options, number: (id: string) => Inline): Inline[] | undefined {
   const citations = cite.citations;
   if (!citations.every((c) => o.identifiers.has(c.id))) return undefined;
   const anyNamed = citations.some((c) => c.mode !== "SuppressAuthor");
+  // A bare `-@a [p. 3]` has the mode of `[-@a, p. 3]`; only what was typed,
+  // which pandoc keeps without the hyphen, says that it is in the sentence.
+  const mode = citations[0]?.mode;
+  const bare = mode === "AuthorInText" || (mode === "SuppressAuthor" && /^-?@/.test(stringify(cite.content)));
+  const parens = bare || anyNamed;
   const one = (c: Citation): Inline[] => {
     const name = o.names.get(c.id);
     return c.mode === "SuppressAuthor" || name === undefined ? [number(c.id)] : named(name, number(c.id));
@@ -702,20 +707,20 @@ function citeText(cite: Cite, o: Options, number: (id: string) => Inline): Inlin
   let out: Inline[] = [];
   const rest: Inline[][] = [];
   citations.forEach((c, i) => {
-    if (i === 0 && c.mode === "AuthorInText") {
+    if (i === 0 && bare) {
       // in the sentence; what follows in brackets is in parentheses
       out = one(c);
       if (c.suffix.length > 0) rest.push(c.suffix);
     } else rest.push([...(c.prefix.length > 0 ? [...c.prefix, Space()] : []), ...one(c), ...c.suffix]);
   });
   if (rest.length === 0) return out;
-  if (out.length > 0) out.push(Space());
-  if (anyNamed) out.push(Str("("));
+  if (bare) out.push(Space());
+  if (parens) out.push(Str("("));
   rest.forEach((part, i) => {
-    if (i > 0) out.push(Str(anyNamed ? ";" : ","), Space());
+    if (i > 0) out.push(Str(parens ? ";" : ","), Space());
     out.push(...part);
   });
-  if (anyNamed) out.push(Str(")"));
+  if (parens) out.push(Str(")"));
   return out;
 }
 

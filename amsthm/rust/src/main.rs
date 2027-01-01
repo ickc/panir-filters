@@ -1318,8 +1318,8 @@ fn environment(div: &mut Div, options: &mut Options, ctx: &mut Ctx) -> Option<()
 /// A citation of environments, all its keys, as text; None if any key is
 /// not. Each part means what it does for a paper: `@a` is "Theorem 1" (as
 /// "Smith (2020)"), `[@a]` "(Theorem 1)", `[-@a]` the number alone, `[see @a,
-/// x]` "(see Theorem 1, x)", `[@a; @b]` "(Theorem 1; Theorem 2)". Without any
-/// name there are no parentheses, and commas between.
+/// x]` "(see Theorem 1, x)", `[@a; @b]` "(Theorem 1; Theorem 2)". In
+/// brackets without any name there are no parentheses, and commas between.
 fn cite_text(
     cite: &Cite,
     options: &Options,
@@ -1331,6 +1331,17 @@ fn cite_text(
     }
     let suppressed = |c: &Citation| c.mode == CitationMode::SuppressAuthor;
     let any_named = !cite.citations.iter().all(suppressed);
+    // A bare `-@a [p. 3]` has the mode of `[-@a, p. 3]`; only what was typed,
+    // which pandoc keeps without the hyphen, says that it is in the sentence.
+    let bare = match cite.citations.first().map(|c| c.mode) {
+        Some(CitationMode::AuthorInText) => true,
+        Some(CitationMode::SuppressAuthor) => {
+            let typed = stringify(&cite.content);
+            typed.starts_with('@') || typed.starts_with("-@")
+        }
+        _ => false,
+    };
+    let parens = bare || any_named;
     let one = |c: &Citation| match options.names.get(c.id.as_str()) {
         Some(name) if !suppressed(c) => named(name, number(&c.id)),
         _ => vec![number(&c.id)],
@@ -1338,7 +1349,7 @@ fn cite_text(
     let mut out = vec![];
     let mut rest: Vec<Vec<Inline>> = vec![];
     for (i, c) in cite.citations.iter().enumerate() {
-        if i == 0 && c.mode == CitationMode::AuthorInText {
+        if i == 0 && bare {
             // in the sentence; what follows in brackets is in parentheses
             out = one(c);
             if !c.suffix.is_empty() {
@@ -1357,19 +1368,19 @@ fn cite_text(
     if rest.is_empty() {
         return Some(out);
     }
-    if !out.is_empty() {
+    if bare {
         out.push(Inline::Space);
     }
-    if any_named {
+    if parens {
         out.push("(".into());
     }
     for (i, part) in rest.into_iter().enumerate() {
         if i > 0 {
-            out.extend([if any_named { ";" } else { "," }.into(), Inline::Space]);
+            out.extend([if parens { ";" } else { "," }.into(), Inline::Space]);
         }
         out.extend(part);
     }
-    if any_named {
+    if parens {
         out.push(")".into());
     }
     Some(out)
