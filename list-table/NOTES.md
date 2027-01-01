@@ -36,6 +36,11 @@ input.
   message comes from Lua indexing a generic `.content`, the Rust and
   Julia ports, which match on block types, say another of the original's
   messages (`error-two-blocks`).
+- **The columns are bounded**, which the original's are not: a cell of
+  `colspan=100000000` makes as many column specifications (58 bytes of
+  Markdown took 7 GB). The tables of a document have four columns at most for
+  each cell written and 1,000 more, in all; past that the ports fail, as on
+  other malformed input.
 - `data-pos` divs (pandoc's `sourcepos` extension) are unwrapped as the
   original does; no case has one (markdown's reader doesn't make them).
 

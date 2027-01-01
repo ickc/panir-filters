@@ -21,6 +21,12 @@ use panir::{
 /// pandoc's writer (libpandoc), so here only its kind is named.
 type Error = String;
 
+/// How many columns all tables of a document may have: so many for each cell
+/// that is written, and some more. A `colspan` of a few digits would
+/// otherwise make as many columns as it says.
+const COLUMNS_FOR_EACH: i64 = 4;
+const COLUMNS_ANYWAY: i64 = 1000;
+
 fn alignment(code: &str) -> Option<Alignment> {
     match code {
         "d" => Some(Alignment::AlignDefault),
@@ -138,8 +144,9 @@ fn col_specs(attr: &mut Attr, columns: usize) -> Result<Vec<ColSpec>, Error> {
     Ok(specs)
 }
 
-/// The table a list-table div makes, or `None` to leave the div as it is.
-fn list_table(block: &mut Block) -> Result<Option<Table>, Error> {
+/// The table a list-table div makes, or `None` to leave the div as it is;
+/// its columns are taken from `spare`.
+fn list_table(block: &mut Block, spare: &mut i64) -> Result<Option<Table>, Error> {
     let Block::Div(div) = block else {
         return Ok(None);
     };
@@ -214,11 +221,20 @@ fn list_table(block: &mut Block) -> Result<Option<Table>, Error> {
     let header_rows = number(attr.remove("header-rows").as_deref())
         .unwrap_or(if kind == "list-table" { 1.0 } else { 0.0 });
     let mut header_cols = number(attr.remove("header-cols").as_deref()).unwrap_or(0.0);
+    let cells: usize = (bodies.iter().flat_map(|b| &b.body))
+        .map(|row| row.cells.len())
+        .sum();
     let rows = &mut bodies[0].body;
-    let columns = rows
-        .first()
-        .map_or(0, |row| row.cells.iter().map(|c| c.col_span).sum::<i64>());
-    let col_specs = col_specs(&mut attr, columns.max(0) as usize)?;
+    let columns = rows.first().map_or(0, |row| {
+        (row.cells.iter()).fold(0, |n: i64, c| n.saturating_add(c.col_span))
+    });
+    let columns = columns.max(0);
+    *spare += COLUMNS_FOR_EACH * cells as i64;
+    if columns > *spare {
+        return Err(format!("too many columns for so few cells: {columns}"));
+    }
+    *spare -= columns;
+    let col_specs = col_specs(&mut attr, columns as usize)?;
     let head: Vec<Row> = rows
         .drain(..(header_rows.max(0.0) as usize).min(rows.len()))
         .collect();
@@ -243,15 +259,57 @@ fn list_table(block: &mut Block) -> Result<Option<Table>, Error> {
     }))
 }
 
-struct ListTable;
+struct ListTable {
+    /// How many columns there may still be.
+    spare: i64,
+}
+
+impl ListTable {
+    fn new() -> Self {
+        ListTable {
+            spare: COLUMNS_ANYWAY,
+        }
+    }
+}
 
 impl Filter for ListTable {
     fn block(&mut self, x: &mut Block, ctx: &mut Ctx) -> Option<Vec<Block>> {
-        let table = ctx.ok(list_table(x))?;
+        let table = ctx.ok(list_table(x, &mut self.spare))?;
         table.map(|t| vec![t.into()])
     }
 }
 
 fn main() {
-    panir::filter(|doc, format| panir::apply(doc, &mut ListTable, format));
+    panir::filter(|doc, format| panir::apply(doc, &mut ListTable::new(), format));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A document of `n` tables, each a cell that spans `columns`.
+    fn spanned(n: usize, columns: &str) -> Result<(), panir::FilterError> {
+        let span = panir::Span {
+            attr: Attr::new("", &[], &[("colspan", columns)]),
+            content: vec![],
+        };
+        let cell = vec![Block::Plain(vec![span.into(), "a".into()])];
+        let row = vec![Block::BulletList(vec![cell])];
+        let div = panir::Div {
+            attr: Attr::new("", &["list-table"], &[]),
+            content: vec![Block::BulletList(vec![row])],
+        };
+        let mut doc = panir::Pandoc::new(vec![div.into(); n]);
+        panir::apply(&mut doc, &mut ListTable::new(), None)
+    }
+
+    #[test]
+    fn columns_are_in_proportion_to_the_cells() {
+        assert!(spanned(1, "1000").is_ok());
+        assert!(spanned(5_000, "4").is_ok());
+        // one table, or many
+        assert!(spanned(1, "100000000").is_err());
+        assert!(spanned(1, "9223372036854775807").is_err());
+        assert!(spanned(100, "1000").is_err());
+    }
 }
