@@ -44,7 +44,15 @@ ALIGNMENTS = {
     "c": Alignment.AlignCenter,
 }
 
+# How many columns all tables of a document may have: so many for each cell
+# that is written, and some more. A `colspan` of a few digits would otherwise
+# make as many columns as it says.
+COLUMNS_FOR_EACH = 4
+COLUMNS_ANYWAY = 1000
+
 f = Filter()
+# how many there may still be
+spare = COLUMNS_ANYWAY
 
 
 class ListTableError(ValueError):
@@ -119,6 +127,7 @@ def colspecs(attr: Attr, columns: int) -> list[ColSpec]:
 
 @f.on(Div)
 def list_table(div: Div) -> Table | None:
+    global spare
     kind = div.classes[0] if div.classes else None
     if kind not in ("list-table", "list-table-body"):
         return None
@@ -165,6 +174,10 @@ def list_table(div: Div) -> Table | None:
         header_rows = 1 if kind == "list-table" else 0
     header_cols = number(div.attributes.pop("header-cols", None)) or 0
     columns = sum(cell.col_span for cell in rows[0].cells) if rows else 0
+    spare += COLUMNS_FOR_EACH * sum(len(row.cells) for body in bodies for row in body.body)
+    if columns > spare:
+        raise ListTableError(f"too many columns for so few cells: {columns}")
+    spare -= max(columns, 0)
     specs = colspecs(div.attr, columns)
     head = rows[: max(0, int(header_rows))]
     del rows[: len(head)]

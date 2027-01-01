@@ -22,6 +22,14 @@ import { runFilter } from "panir/node";
 
 const ALIGNMENTS: Record<string, Alignment> = { d: "AlignDefault", l: "AlignLeft", r: "AlignRight", c: "AlignCenter" };
 
+/** How many columns all tables of a document may have: so many for each cell
+ * that is written, and some more. A `colspan` of a few digits would otherwise
+ * make as many columns as it says. */
+const COLUMNS_FOR_EACH = 4;
+const COLUMNS_ANYWAY = 1000;
+/** How many there may still be. */
+let spare = COLUMNS_ANYWAY;
+
 /** The original also shows the offending block as markdown: that needs
  * pandoc's writer (libpandoc), so here only its kind is named. */
 class ListTableError extends Error {}
@@ -134,6 +142,9 @@ function listTable(div: Div): Table | undefined {
   const headerRows = number(removeAttribute(div.attr, "header-rows")) ?? (kind === "list-table" ? 1 : 0);
   let headerCols = number(removeAttribute(div.attr, "header-cols")) ?? 0;
   const columns = rows.length > 0 ? rows[0].cells.reduce((n, cell) => n + cell.colSpan, 0) : 0;
+  for (const body of bodies) for (const row of body.body) spare += COLUMNS_FOR_EACH * row.cells.length;
+  if (columns > spare) throw new ListTableError(`too many columns for so few cells: ${columns}`);
+  spare -= Math.max(columns, 0);
   const specs = colSpecs(div.attr, columns);
   const head = rows.splice(0, Math.max(0, Math.trunc(headerRows)));
   for (const body of bodies) {
