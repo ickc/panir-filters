@@ -21,7 +21,7 @@
 
 import {
   applyFilter, Div, Emph, getAttribute, given, inlines, inlinesOf, items, LineBreak, Link, luaNumber, Math as MathNode,
-  MetaBlocks, MetaList, Para, Plain, RawBlock, RawInline, SmallCaps, Space, Span, Str, stringify, Strong, toRomanNumeral,
+  MetaBlocks, MetaList, Pandoc, Para, Plain, RawBlock, RawInline, SmallCaps, Space, Span, Str, stringify, Strong, toRomanNumeral,
   type Block, type Citation, type Cite, type Conversion, type Filter, type Header, type Inline, type Meta, type MetaValue,
 } from "panir";
 import { runFilter } from "panir/node";
@@ -71,19 +71,6 @@ function needsBrace(note: Inline[]): boolean {
 type FontNode = Extract<Inline, { t: "Strong" | "Emph" | "SmallCaps" }>;
 const isFont = (font: FontName, x: Inline): x is FontNode => x.t === FONT_TAGS[font];
 
-/** In LaTeX, the font of the text around a reference applies to what `\ref`
- * and an in-text citation print; `\eqref` is upright, which undoes a shape
- * (italic, small caps) but not bold. */
-function appliesTo(font: FontName, x: Inline): boolean {
-  const shape = font !== "bold";
-  if (x.t === "Cite") {
-    const mode = x.citations.length > 1 ? "NormalCitation" : x.citations.length === 1 ? x.citations[0]!.mode : undefined;
-    return mode === "AuthorInText" || (!shape && mode === "NormalCitation");
-  }
-  if (x.t === "RawInline") return x.format === "tex" && (/^\\ref\{.*\}$/s.test(x.text) || (!shape && /^\\eqref\{.*\}$/s.test(x.text)));
-  return false;
-}
-
 /** Joins elements of the font next to each other, or with one Space between. */
 function mergeConsecutive(font: FontName, content: Inline[]): void {
   const out: Inline[] = [];
@@ -101,18 +88,47 @@ function mergeConsecutive(font: FontName, content: Inline[]): void {
   if (out.length !== content.length) content.splice(0, content.length, ...out);
 }
 
+/** Emphasis around emphasised text: both go (`\emph` toggles). */
+const cancelEmphasis = (x: FontNode) =>
+  x.content.map((child) => (isFont("italic", child) ? child.content : BLANK.has(child.t) ? [child] : [Emph([child])])).flat();
+
+/** Takes back what `wrapStrs` did inside a citation: `\emph` toggles, so for
+ * it the same change again; any other font's elements are unwrapped. */
+function undoFont(font: FontName): Filter {
+  if (font === "italic") return { Str: (x) => Emph([x]), Emph: cancelEmphasis };
+  return { [FONT_TAGS[font]]: (x: FontNode) => x.content };
+}
+
+/** In LaTeX, the font of the text around a reference applies to what a
+ * citation and `\ref` print; `\eqref` is upright, which undoes a shape
+ * (italic, small caps) but not bold. Those it applies to are put in the font,
+ * whole: what the walk did to a citation's prefix and suffix is taken back. */
+function fontRef(font: FontName) {
+  const shape = font !== "bold";
+  const undo = undoFont(font);
+  return (x: Cite | Extract<Inline, { t: "RawInline" }>): Inline | undefined => {
+    if (x.t === "Cite") {
+      for (const c of x.citations) {
+        applyFilter(c.prefix, undo);
+        applyFilter(c.suffix, undo);
+      }
+      applyFilter(x.content, undo);
+    } else if (x.format !== "tex" || !(/^\\ref\{.*\}$/s.test(x.text) || (!shape && /^\\eqref\{.*\}$/s.test(x.text)))) return undefined;
+    return FONTS[font]([x]);
+  };
+}
+
 /** Each Str in the font; an element of the font in it undone for emphasis
  * (`\emph` toggles), flattened for the others (bold in bold is bold); the
  * references the font applies to in it; then neighbouring elements of the
  * font in a block joined. */
 function wrapStrs(font: FontName): Filter {
-  const wrap = (x: Inline) => FONTS[font]([x]);
-  const ref = (x: Inline) => (appliesTo(font, x) ? wrap(x) : undefined);
+  const ref = fontRef(font);
   const merge = (block: { content: Inline[] }) => mergeConsecutive(font, block.content);
   return {
-    Str: wrap,
+    Str: (x) => FONTS[font]([x]),
     [FONT_TAGS[font]]: (x: FontNode) => {
-      if (font === "italic") return x.content.map((child) => (isFont(font, child) ? child.content : BLANK.has(child.t) ? [child] : [wrap(child)])).flat();
+      if (font === "italic") return cancelEmphasis(x);
       x.content = x.content.flatMap((child) => (isFont(font, child) ? child.content : [child]));
       return undefined;
     },
@@ -670,113 +686,88 @@ function environment(div: Div, o: Options): Div | undefined {
   return div;
 }
 
-/** The environment a citation's id names, and whether to name it: `@Euler`
- * is `@euler`, the environment's name before the number. */
-function referenceTarget(id: string, known: { has(id: string): boolean }): [string, boolean] | undefined {
-  if (known.has(id)) return [id, false];
-  const lower = id.replace(/^[A-Z]/, (c) => c.toLowerCase());
-  return lower !== id && known.has(lower) ? [lower, true] : undefined;
+/** A citation of environments, all its keys, as text; undefined if any key is
+ * not. Each part means what it does for a paper: `@a` is "Theorem 1" (as
+ * "Smith (2020)"), `[@a]` "(Theorem 1)", `[-@a]` the number alone, `[see @a,
+ * x]` "(see Theorem 1, x)", `[@a; @b]` "(Theorem 1; Theorem 2)". Without any
+ * name there are no parentheses, and commas between. */
+function citeText(cite: Cite, o: Options, number: (id: string) => Inline): Inline[] | undefined {
+  const citations = cite.citations;
+  if (!citations.every((c) => o.identifiers.has(c.id))) return undefined;
+  const anyNamed = citations.some((c) => c.mode !== "SuppressAuthor");
+  const one = (c: Citation): Inline[] => {
+    const name = o.names.get(c.id);
+    return c.mode === "SuppressAuthor" || name === undefined ? [number(c.id)] : named(name, number(c.id));
+  };
+  let out: Inline[] = [];
+  const rest: Inline[][] = [];
+  citations.forEach((c, i) => {
+    if (i === 0 && c.mode === "AuthorInText") {
+      // in the sentence; what follows in brackets is in parentheses
+      out = one(c);
+      if (c.suffix.length > 0) rest.push(c.suffix);
+    } else rest.push([...(c.prefix.length > 0 ? [...c.prefix, Space()] : []), ...one(c), ...c.suffix]);
+  });
+  if (rest.length === 0) return out;
+  if (out.length > 0) out.push(Space());
+  if (anyNamed) out.push(Str("("));
+  rest.forEach((part, i) => {
+    if (i > 0) out.push(Str(anyNamed ? ";" : ","), Space());
+    out.push(...part);
+  });
+  if (anyNamed) out.push(Str(")"));
+  return out;
 }
-
-/** Whether a citation has a prefix or suffix (`[see @a]`, `[@a, p. 3]`),
- * which a reference to an environment would drop. */
-const hasAffix = (c: Citation) => c.prefix.length > 0 || c.suffix.length > 0;
-
-/** The ids of `[@a; @b]`, each an environment's, none with a prefix or
- * suffix (which the list would drop); else undefined, for citeproc. */
-function multiRef(cite: Cite, known: Map<string, string>): string[] | undefined {
-  if (cite.citations.length < 2) return undefined;
-  const ok = cite.citations.every((c) => c.mode === "NormalCitation" && known.has(c.id) && !hasAffix(c));
-  return ok ? cite.citations.map((c) => c.id) : undefined;
-}
-
-const refList = (ids: string[], one: (id: string) => Inline[]): Inline[] => ids.flatMap((id, i) => [...(i > 0 ? [Str(","), Space()] : []), ...one(id)]);
-
-const single = (cite: Cite) => (cite.citations.length === 1 ? cite.citations[0]! : undefined);
 
 const RAW_REF = /^\\([A-Za-z]+)\{(.*)\}$/s;
 
-/** Once per id, a reference to an unnumbered environment; and a citation of
- * several that is left to citeproc. */
-function warnUnnumbered(x: Cite | Extract<Inline, { t: "RawInline" }>, o: Options): void {
+/** Once per id, a reference to an unnumbered environment, and `@Euler` for
+ * `@euler`, which named the environment in v3; and a citation of environments
+ * and other keys. */
+function warnRefs(x: Cite | Extract<Inline, { t: "RawInline" }>, o: Options): void {
+  const once = (id: string, message: string) => {
+    if (o.warned.has(id)) return;
+    o.warned.add(id);
+    warn(message);
+  };
   let ids: string[] = [];
   if (x.t === "Cite") ids = x.citations.map((c) => c.id);
   else if (x.format === "tex") {
     const m = RAW_REF.exec(x.text);
     if (m && (m[1] === "ref" || m[1] === "eqref")) ids = [m[2]!];
   }
+  let [ours, others] = [false, false];
   for (const id of ids) {
-    const target = referenceTarget(id, o.unnumbered);
-    if (target && !o.warned.has(target[0])) {
-      o.warned.add(target[0]);
-      warn(`reference to the unnumbered environment ${target[0]}; LaTeX prints the last number before it, other output leaves it unresolved`);
+    if (o.unnumbered.has(id)) {
+      ours = true;
+      once(id, `reference to the unnumbered environment ${id}; LaTeX prints the last number before it, other output leaves it unresolved`);
+    } else if (o.identifiers.has(id)) ours = true;
+    else {
+      others = true;
+      const lower = id.replace(/^[A-Z]/, (c) => c.toLowerCase());
+      if (x.t === "Cite" && lower !== id && (o.identifiers.has(lower) || o.unnumbered.has(lower))) {
+        once(id, `@${id} is no environment; since amsthm v4, @${lower} gives the name and the number (see ${PORTING_GUIDE})`);
+      }
     }
   }
-  if (x.t !== "Cite") return;
-  // [see @a], [@a, p. 3]: one environment, with a prefix or suffix
-  const c = single(x);
-  if (c && hasAffix(c) && (referenceTarget(c.id, o.identifiers) || referenceTarget(c.id, o.unnumbered))) {
-    warn(`a reference to an environment cannot carry a prefix or suffix, and is left to citeproc: ${stringify(x)}`);
-  }
-  if (x.citations.length < 2) return;
-  let [ours, others, namedAny, affixed] = [false, false, false, false];
-  for (const c of x.citations) {
-    affixed ||= hasAffix(c);
-    if (o.identifiers.has(c.id) || o.unnumbered.has(c.id)) ours = true;
-    else if (referenceTarget(c.id, o.identifiers)) namedAny = true;
-    else others = true;
-  }
-  if (namedAny) warn(`a reference to several environments cannot name them, and is left to citeproc: ${stringify(x)}`);
-  else if (ours && others) warn(`a citation mixes environments with other keys, and is left to citeproc: ${stringify(x)}`);
-  else if (ours && affixed) warn(`a reference to several environments cannot carry a prefix or suffix, and is left to citeproc: ${stringify(x)}`);
+  if (x.t === "Cite" && ours && others) warn(`a citation mixes environments with other keys, and is left to citeproc: ${stringify(x)}`);
 }
 
-const parenthesised = (out: Inline[], paren: boolean) => (paren ? [Str("("), ...out, Str(")")] : out);
+/** The environment's number, a link to it; only the number is linked, as
+ * hyperref links what `\ref` and `\eqref` print. */
+const refLink = (id: string, o: Options) => Link([Str(o.identifiers.get(id)!)], { url: `#${id}` });
 
-/** The number, a link to the environment, perhaps led by its name, in
- * parentheses with `paren`. */
-function refLink(id: string, number: string, paren: boolean, name?: string): Inline[] {
-  const link = Link([Str(number)], { url: `#${id}` });
-  return parenthesised(name ? named(name, link) : [link], paren);
-}
-
-/** Not LaTeX: `[@id]`, `@id`, `\ref{id}`, `\eqref{id}` to numbers. */
+/** Not LaTeX: citations of environments, and `\ref` and `\eqref` in raw TeX. */
 function resolve(x: Cite | Extract<Inline, { t: "RawInline" }>, o: Options): Inline[] | undefined {
-  const known = o.identifiers;
-  if (x.t === "Cite") {
-    const ids = multiRef(x, known);
-    if (ids) return refList(ids, (i) => refLink(i, known.get(i)!, true));
-    const c = single(x);
-    // (with a prefix or suffix, for citeproc, as [@a; @b] is)
-    const target = c && !hasAffix(c) && referenceTarget(c.id, known);
-    if (!c || !target) return undefined;
-    const [id, isNamed] = target;
-    const name = isNamed ? o.names.get(id) : undefined;
-    if (c.mode === "NormalCitation" || c.mode === "AuthorInText") return refLink(id, known.get(id)!, c.mode === "NormalCitation", name);
-    return undefined;
-  }
+  if (x.t === "Cite") return citeText(x, o, (id) => refLink(id, o));
   const m = x.format === "tex" ? RAW_REF.exec(x.text) : null;
-  if (m && (m[1] === "ref" || m[1] === "eqref") && known.has(m[2]!)) return refLink(m[2]!, known.get(m[2]!)!, m[1] === "eqref");
-  return undefined;
+  if (!m || !o.identifiers.has(m[2]!)) return undefined;
+  if (m[1] === "ref") return [refLink(m[2]!, o)];
+  return m[1] === "eqref" ? [Str("("), refLink(m[2]!, o), Str(")")] : undefined;
 }
 
-/** LaTeX: a citation of an environment to `\ref` or `\eqref`, perhaps led by
- * its name (`Theorem~\ref{euler}`). */
-function citeToRef(cite: Cite, o: Options): Inline[] | undefined {
-  const known = o.identifiers;
-  const ids = multiRef(cite, known);
-  if (ids) return refList(ids, (i) => [RawInline("latex", `\\eqref{${i}}`)]);
-  const c = single(cite);
-  // (with a prefix or suffix, for citeproc, as [@a; @b] is)
-  if (!c || hasAffix(c) || (c.mode !== "NormalCitation" && c.mode !== "AuthorInText")) return undefined;
-  const paren = c.mode === "NormalCitation";
-  const target = referenceTarget(c.id, known);
-  if (!target) return undefined;
-  const [id, isNamed] = target;
-  const name = isNamed ? o.names.get(id) : undefined;
-  if (!name) return [RawInline("latex", `\\${paren ? "eqref" : "ref"}{${id}}`)];
-  return parenthesised(named(name, RawInline("latex", `\\ref{${id}}`)), paren);
-}
+/** LaTeX: a citation of environments, the numbers `\ref`s. */
+const citeToRef = (cite: Cite, o: Options) => citeText(cite, o, (id) => RawInline("latex", `\\ref{${id}}`));
 
 /** LaTeX: the div's own blocks between `\begin{...}` and `\end{...}`, sharing
  * a line with the first and last paragraphs, in a bare div. */
@@ -804,6 +795,37 @@ function latexEnvironment(div: Div, o: Options): Div | undefined {
 let options: Options;
 let latex = false;
 
+/** The first pass's walk: each environment set, or, in LaTeX, its identifier
+ * kept, for the references before it. */
+const environments: Filter<"topdown"> = {
+  traverse: "topdown",
+  Div: (d) => {
+    if (!latex) return environment(d, options);
+    const theorem = findTheorem(options, d.attr.classes, true);
+    if (theorem && d.attr.identifier) {
+      options.identifiers.set(d.attr.identifier, "");
+      options.names.set(d.attr.identifier, theorem.text);
+      if (!theorem.numbered) options.unnumbered.add(d.attr.identifier);
+    }
+    return undefined;
+  },
+};
+
+/** `environments`, and the headings counted, as they are in the body. */
+const body: Filter<"topdown"> = {
+  ...environments,
+  // \section* and the like step no counter, nor do headings LaTeX doesn't number
+  Header: (h: Header) => {
+    const o = options;
+    if (latex || h.level > o.counterDepth || h.level > o.numberedDepth || h.attr.classes.includes("unnumbered")) return;
+    if (o.ignoredHeadings.has(stringify(h))) return;
+    o.headerCounters.set(h.level, (o.headerCounters.get(h.level) ?? 0) + 1);
+    if (h.level !== o.partLevel) for (let level = h.level + 1; level <= o.counterDepth; level++) o.headerCounters.set(level, 0);
+    // restart each counter numbered within this level or above it
+    for (const [name, c] of o.counters) if (c.first <= h.level && h.level <= c.depth) o.theoremCounters.delete(name);
+  },
+};
+
 const first: Filter<"topdown"> = {
   traverse: "topdown",
   Pandoc: (doc, ctx) => {
@@ -819,27 +841,14 @@ const first: Filter<"topdown"> = {
       addHeaderInclude(doc.meta, RawBlock("latex", "\\usepackage{amsthm}"), true);
       addHeaderInclude(doc.meta, RawBlock("latex", optionsLatex(options)));
     } else if (HTML_LIKE.has(format) && options.css) addHeaderInclude(doc.meta, RawBlock("html", CSS));
-  },
-  // \section* and the like step no counter, nor do headings LaTeX doesn't number
-  Header: (h: Header) => {
-    const o = options;
-    if (latex || h.level > o.counterDepth || h.level > o.numberedDepth || h.attr.classes.includes("unnumbered")) return;
-    if (o.ignoredHeadings.has(stringify(h))) return;
-    o.headerCounters.set(h.level, (o.headerCounters.get(h.level) ?? 0) + 1);
-    if (h.level !== o.partLevel) for (let level = h.level + 1; level <= o.counterDepth; level++) o.headerCounters.set(level, 0);
-    // restart each counter numbered within this level or above it
-    for (const [name, c] of o.counters) if (c.first <= h.level && h.level <= c.depth) o.theoremCounters.delete(name);
-  },
-  Div: (d) => {
-    if (!latex) return environment(d, options);
-    // the ids, for the references before their environments
-    const theorem = findTheorem(options, d.attr.classes, true);
-    if (theorem && d.attr.identifier) {
-      options.identifiers.set(d.attr.identifier, "");
-      options.names.set(d.attr.identifier, theorem.text);
-      if (!theorem.numbered) options.unnumbered.add(d.attr.identifier);
-    }
-    return undefined;
+    // The metadata first, as LaTeX sets an abstract before the body. Its
+    // headings are not sections of the document (pandoc-crossref leaves the
+    // titles of its lists there), so they are not counted.
+    const front = Pandoc([], { meta: doc.meta });
+    applyFilter(front, environments);
+    doc.meta = front.meta;
+    applyFilter(doc.blocks, body);
+    ctx.skipChildren();
   },
 };
 
@@ -847,11 +856,11 @@ const second: Filter<"topdown"> = {
   traverse: "topdown",
   Div: (d) => (latex ? latexEnvironment(d, options) : undefined),
   Cite: (c) => {
-    warnUnnumbered(c, options);
+    warnRefs(c, options);
     return latex ? citeToRef(c, options) : resolve(c, options);
   },
   RawInline: (r) => {
-    warnUnnumbered(r, options);
+    warnRefs(r, options);
     return latex ? undefined : resolve(r, options);
   },
 };
