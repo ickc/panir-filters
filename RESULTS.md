@@ -115,7 +115,7 @@ Known differences (`known.tsv`, explained in each `NOTES.md`):
   original reads the list's `content` (every language, 4 runs); and Rust,
   run as a JSON filter, without the writer's options the original's
   tests give (36 runs: the same in process, by `cargo test`). The
-  ports now mirror amsthm v4.0.0 (`amsthm/NOTES.md`): its 356 cases (89
+  ports now mirror amsthm v4.0.0 (`amsthm/NOTES.md`): its 360 cases (90
   documents, 4 formats, 28 of the documents with the writer's options,
   none failing in the original) are the original's in every language, none
   known, as are the made documents and the three textbooks.

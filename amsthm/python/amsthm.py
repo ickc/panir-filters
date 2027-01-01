@@ -810,11 +810,18 @@ def cite_text(cite: Cite, options: Options, number: Callable[[str], Inline]) -> 
     not. Each part means what it does for a paper: `@a` is "Theorem 1" (as
     "Smith (2020)"), `[@a]` "(Theorem 1)", `[-@a]` the number alone, `[see
     @a, x]` "(see Theorem 1, x)", `[@a; @b]` "(Theorem 1; Theorem 2)".
-    Without any name there are no parentheses, and commas between."""
+    In brackets without any name there are no parentheses, and commas between."""
     citations = cite.citations
     if any(c.id not in options.identifiers for c in citations):
         return None
     any_named = any(c.mode != CitationMode.SuppressAuthor for c in citations)
+    # A bare `-@a [p. 3]` has the mode of `[-@a, p. 3]`; only what was typed,
+    # which pandoc keeps without the hyphen, says that it is in the sentence.
+    bare = citations[0].mode == CitationMode.AuthorInText or (
+        citations[0].mode == CitationMode.SuppressAuthor
+        and stringify(cite.content).startswith(("@", "-@"))
+    )
+    parens = bare or any_named
 
     def one(c: Citation) -> list[Inline]:
         name = options.names.get(c.id)
@@ -825,7 +832,7 @@ def cite_text(cite: Cite, options: Options, number: Callable[[str], Inline]) -> 
     out: list[Inline] = []
     rest: list[list[Inline]] = []
     for i, c in enumerate(citations):
-        if i == 0 and c.mode == CitationMode.AuthorInText:
+        if i == 0 and bare:
             # in the sentence; what follows in brackets is in parentheses
             out = one(c)
             if c.suffix:
@@ -835,15 +842,15 @@ def cite_text(cite: Cite, options: Options, number: Callable[[str], Inline]) -> 
             rest.append([*prefix, *one(c), *c.suffix])
     if not rest:
         return out
-    if out:
+    if bare:
         out.append(Space())
-    if any_named:
+    if parens:
         out.append(Str("("))
     for i, part in enumerate(rest):
         if i:
-            out += [Str(";" if any_named else ","), Space()]
+            out += [Str(";" if parens else ","), Space()]
         out += part
-    if any_named:
+    if parens:
         out.append(Str(")"))
     return out
 

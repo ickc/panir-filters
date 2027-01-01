@@ -1,7 +1,7 @@
 # amsthm
 
-ickc/pandoc-amsthm's `amsthm.lua`, the largest filter of round 1 (1,389
-lines at v4.0.0): amsthm's theorem and proof environments, declared in
+ickc/pandoc-amsthm's `amsthm.lua`, the largest filter of round 1 (1,396
+lines): amsthm's theorem and proof environments, declared in
 the metadata by style (`plain`, `definition`, `remark`, and styles of
 one's own), with counters shared (`Theorem: [Lemma]`) or within LaTeX's
 sectioning units (`parent_counter`), written as divs of their class. In
@@ -17,7 +17,8 @@ CSS. Two top-down passes, sharing their state as Lua's upvalues. The
 owner's own filter: its behaviour questions are answered from its README,
 its design notes, and its own tests, which are among the cases here.
 
-**The version mirrored** is the release v4.0.0 (`upstream/ORIGIN`). The
+**The version mirrored** is the release v4.0.0 and the one fix since,
+ickc/pandoc-amsthm#58, of a bare `-@a [p. 3]` (`upstream/ORIGIN`). The
 filter, and every port, is pure: it calls no reader and reads no file or
 variable but the writer's options.
 
@@ -35,6 +36,7 @@ text, each part with the meaning it has for a paper (`cite_text`):
 | `[@a; @b]` | (Theorem 1; Theorem 2) | |
 | `[-@a; -@b]` | 1, 2 | |
 | `@a [p. 3]` | Theorem 1 (p. 3) | |
+| `-@a [p. 3]` | 1 (p. 3) | |
 
 The name is the environment's (none: the number alone); outside LaTeX the
 number is a link. `\ref{a}` and `\eqref{a}` in raw TeX stay in LaTeX and
@@ -168,19 +170,13 @@ for each case in LaTeX and markdown, every language against the original
 ## For the owner
 
 All that the ports found in v3.1.1 (ickc/pandoc-amsthm#31 to #38) and in
-the proposed v4.0.0 is fixed or settled in the release, but for these,
+the proposed v4.0.0 is fixed or settled in the release or since, but for these,
 which the ports mirror:
 
-1. **A bare `-@a` with a locator runs into it.** `See -@a [p. 3].`, with
-   `a` the first theorem, gives `See 1p. 3.`, and `-@a [p. 3; @a]`
-   `1p. 3; Theorem 1` in parentheses (`pandoc -L amsthm.lua -t plain`,
-   pandoc 3.15): pandoc gives the suffix no leading space, and no name
-   means no parentheses and nothing between. Expected: `1 (p. 3)`, as
-   `@a [p. 3]` gives `Theorem 1 (p. 3)` (`affixed-more`).
-2. **With both forms of a note on one div, the attribute stays on it** in
+1. **With both forms of a note on one div, the attribute stays on it** in
    other output (`data-info="the attribute"` in HTML) while the heading
    shows the span's note (`note-both`, Theorem 1).
-3. **`name_to_text`'s test is its text, so an empty list is silent.**
+2. **`name_to_text`'s test is its text, so an empty list is silent.**
    `name_to_text: []` (and `[""]`) does not warn, where `qed_symbol: []`
    does ("not math or text"); a list of names (`[a]`) warns
    (`name-to-text-empty-list`).

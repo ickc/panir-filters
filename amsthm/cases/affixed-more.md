@@ -17,7 +17,7 @@ Numbered.
 
 In the sentence: @a [@a; -@a], @a [see -@a] and @a [p. 3; @a].
 Without names: [see -@a; cf. -@a, p. 1], and in the sentence -@a.
-A bare -@a keeps no space before its locator: -@a [p. 3] and -@a [p. 3; @a].
+A bare -@a has its locator in parentheses: -@a [p. 3] and -@a [p. 3; @a].
 Mixed: @knuth [@a] and [see @a; also @knuth].
 
 ::: Lemma
